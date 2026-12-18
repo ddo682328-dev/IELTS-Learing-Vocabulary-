@@ -1,0 +1,237 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================
+    // Hardened Global Helpers
+    // =========================================================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function hasParentUser(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId))
+        || existsAfter(/databases/$(database)/documents/users/$(userId));
+    }
+
+    function isValidBoundedStringList(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 128));
+    }
+
+    function isValidCorrection(c) {
+      return c is map
+        && c.keys().hasAll(['original', 'natural', 'reasonVi'])
+        && c.keys().hasOnly(['original', 'natural', 'reasonVi'])
+        && c.original is string && c.original.size() <= 250
+        && c.natural is string && c.natural.size() <= 250
+        && c.reasonVi is string && c.reasonVi.size() <= 300;
+    }
+
+    // =========================================================
+    // Entity Validation Blueprints (Synchronized with firebase-blueprint.json)
+    // =========================================================
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+          'displayName', 'email', 'streakCount', 'lastStudyDate',
+          'dailyGoal', 'seeded', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'displayName', 'email', 'photoURL', 'streakCount', 'lastStudyDate',
+          'dailyGoal', 'seeded', 'createdAt', 'updatedAt'
+        ])
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.email is string && data.email.size() <= 160
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && data.streakCount is int && data.streakCount >= 0 && data.streakCount <= 36500
+        && data.lastStudyDate is string && data.lastStudyDate.size() <= 10
+        && data.lastStudyDate.matches('^(|[0-9]{4}-[0-9]{2}-[0-9]{2})$')
+        && data.dailyGoal is int && data.dailyGoal >= 1 && data.dailyGoal <= 50
+        && data.seeded is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSrsMap(srs) {
+      return srs is map
+        && srs.keys().hasAll(['intervalDays', 'easeFactor', 'repetitions', 'nextReviewAt'])
+        && srs.keys().hasOnly(['intervalDays', 'easeFactor', 'repetitions', 'nextReviewAt'])
+        && srs.intervalDays is int && srs.intervalDays >= 0 && srs.intervalDays <= 3650
+        && srs.easeFactor is number && srs.easeFactor >= 1.3 && srs.easeFactor <= 5.0
+        && srs.repetitions is int && srs.repetitions >= 0 && srs.repetitions <= 10000
+        && srs.nextReviewAt is timestamp;
+    }
+
+    function isValidWordStats(stats) {
+      return stats is map
+        && stats.keys().hasAll([
+          'reflexAttempts', 'reflexCorrect', 'avgResponseTimeMs', 'usedInRoleplayCount'
+        ])
+        && stats.keys().hasOnly([
+          'reflexAttempts', 'reflexCorrect', 'avgResponseTimeMs', 'usedInRoleplayCount'
+        ])
+        && stats.reflexAttempts is int && stats.reflexAttempts >= 0 && stats.reflexAttempts <= 100000
+        && stats.reflexCorrect is int && stats.reflexCorrect >= 0 && stats.reflexCorrect <= 100000
+        && stats.avgResponseTimeMs is int && stats.avgResponseTimeMs >= 0 && stats.avgResponseTimeMs <= 60000
+        && stats.usedInRoleplayCount is int && stats.usedInRoleplayCount >= 0 && stats.usedInRoleplayCount <= 10000;
+    }
+
+    function isValidVocabWord(data) {
+      return data.keys().hasAll([
+          'term', 'collocation', 'meaningVi', 'exampleEn', 'memoryTip',
+          'topic', 'status', 'srs', 'stats', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'term', 'collocation', 'meaningVi', 'exampleEn', 'memoryTip',
+          'topic', 'status', 'srs', 'stats', 'createdAt', 'updatedAt'
+        ])
+        && data.term is string && data.term.size() >= 1 && data.term.size() <= 100
+        && data.collocation is string && data.collocation.size() >= 1 && data.collocation.size() <= 160
+        && data.meaningVi is string && data.meaningVi.size() >= 1 && data.meaningVi.size() <= 240
+        && data.exampleEn is string && data.exampleEn.size() <= 320
+        && data.memoryTip is string && data.memoryTip.size() <= 320
+        && data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 40
+        && data.status is string && data.status in ['new', 'learning', 'reflex_ready', 'mastered_in_speech']
+        && isValidSrsMap(data.srs)
+        && isValidWordStats(data.stats)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFeedbackSummary(fb) {
+      return fb is map
+        && fb.keys().hasAll(['scenarioTitle', 'usedWords', 'missedWords', 'corrections'])
+        && fb.keys().hasOnly(['scenarioTitle', 'scenarioTopic', 'usedWords', 'missedWords', 'corrections'])
+        && fb.scenarioTitle is string && fb.scenarioTitle.size() <= 120
+        && (!('scenarioTopic' in fb) || (fb.scenarioTopic is string && fb.scenarioTopic.size() <= 40))
+        && isValidBoundedStringList(fb.usedWords, 10)
+        && isValidBoundedStringList(fb.missedWords, 10)
+        && fb.corrections is list && fb.corrections.size() <= 5
+        && (fb.corrections.size() == 0 || isValidCorrection(fb.corrections[0]));
+    }
+
+    function isValidStudySession(data) {
+      return data.keys().hasAll([
+          'type', 'completedAt', 'score', 'wordsPracticed', 'missionsCompleted'
+        ])
+        && data.keys().hasOnly([
+          'type', 'completedAt', 'score', 'avgResponseTimeMs', 'wordsPracticed', 'missionsCompleted', 'feedbackSummary'
+        ])
+        && data.type is string && data.type in ['daily', 'reflex', 'roleplay']
+        && data.completedAt is timestamp
+        && data.score is int && data.score >= 0 && data.score <= 100
+        && (!('avgResponseTimeMs' in data) || (data.avgResponseTimeMs is int && data.avgResponseTimeMs >= 0 && data.avgResponseTimeMs <= 60000))
+        && isValidBoundedStringList(data.wordsPracticed, 50)
+        && isValidBoundedStringList(data.missionsCompleted, 20)
+        && (!('feedbackSummary' in data) || isValidFeedbackSummary(data.feedbackSummary));
+    }
+
+    // =========================================================
+    // Collection Rules
+    // =========================================================
+    match /users/{userId} {
+      // PII-protected: strictly owner get only, never list
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().email == request.auth.token.email
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().email == existing().email
+        && incoming().seeded == existing().seeded
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'streakCount', 'lastStudyDate', 'dailyGoal', 'updatedAt'
+          ])
+        );
+
+      allow delete: if false;
+
+      match /words/{wordId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(wordId);
+        allow list: if isOwner(userId);
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(wordId)
+          && isValidVocabWord(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasParentUser(userId);
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(wordId)
+          && isValidVocabWord(incoming())
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'term', 'collocation', 'meaningVi', 'exampleEn', 'memoryTip',
+              'topic', 'status', 'srs', 'stats', 'updatedAt'
+            ])
+          )
+          && hasParentUser(userId);
+
+        allow delete: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(wordId)
+          && hasParentUser(userId);
+      }
+
+      match /sessions/{sessionId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(sessionId);
+        allow list: if isOwner(userId);
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(sessionId)
+          && isValidStudySession(incoming())
+          && incoming().completedAt == request.time
+          && hasParentUser(userId);
+
+        // Append-only completed session logs
+        allow update: if false;
+        allow delete: if false;
+      }
+    }
+  }
+}

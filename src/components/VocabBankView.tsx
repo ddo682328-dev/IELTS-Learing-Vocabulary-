@@ -1,0 +1,466 @@
+import React, { useMemo, useState } from 'react';
+import {
+  Search,
+  Plus,
+  Volume2,
+  Sparkles,
+  Pencil,
+  Trash2,
+  X,
+  Loader2,
+  Lightbulb,
+  AlertCircle,
+} from 'lucide-react';
+import { VocabWord, WordStatus } from '../types';
+import { STATUS_META } from '../utils/srs';
+import { speakText } from '../utils/speech';
+import { autoFillVocabWithAI } from '../services/gemini';
+import { TOPICS } from '../data/seedWords';
+
+interface VocabBankViewProps {
+  words: VocabWord[];
+  onSaveWord: (word: VocabWord, isNew: boolean) => Promise<void>;
+  onDeleteWord: (wordId: string) => Promise<void>;
+}
+
+const EMPTY_FORM = {
+  term: '',
+  collocation: '',
+  meaningVi: '',
+  exampleEn: '',
+  memoryTip: '',
+  topic: 'Daily',
+};
+
+export const VocabBankView: React.FC<VocabBankViewProps> = ({
+  words,
+  onSaveWord,
+  onDeleteWord,
+}) => {
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | WordStatus>('all');
+  const [topicFilter, setTopicFilter] = useState<string>('All');
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editingWord, setEditingWord] = useState<VocabWord | null>(null);
+  const [form, setForm] = useState(EMPTY_FORM);
+  const [isAutoFilling, setIsAutoFilling] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+
+  const availableTopics = useMemo(() => {
+    const set = new Set<string>(['All', ...TOPICS]);
+    words.forEach((w) => set.add(w.topic));
+    return Array.from(set);
+  }, [words]);
+
+  const filteredWords = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return words.filter((w) => {
+      const matchSearch =
+        !q ||
+        w.term.toLowerCase().includes(q) ||
+        w.collocation.toLowerCase().includes(q) ||
+        w.meaningVi.toLowerCase().includes(q);
+      const matchStatus = statusFilter === 'all' || w.status === statusFilter;
+      const matchTopic = topicFilter === 'All' || w.topic === topicFilter;
+      return matchSearch && matchStatus && matchTopic;
+    });
+  }, [words, search, statusFilter, topicFilter]);
+
+  const openAddModal = () => {
+    setEditingWord(null);
+    setForm(EMPTY_FORM);
+    setAiError(null);
+    setModalOpen(true);
+  };
+
+  const openEditModal = (word: VocabWord) => {
+    setEditingWord(word);
+    setForm({
+      term: word.term,
+      collocation: word.collocation,
+      meaningVi: word.meaningVi,
+      exampleEn: word.exampleEn,
+      memoryTip: word.memoryTip,
+      topic: word.topic,
+    });
+    setAiError(null);
+    setModalOpen(true);
+  };
+
+  const handleAutoFill = async () => {
+    if (!form.term.trim()) return;
+    setIsAutoFilling(true);
+    setAiError(null);
+    try {
+      const result = await autoFillVocabWithAI(form.term.trim());
+      setForm((prev) => ({
+        ...prev,
+        collocation: result.collocation,
+        meaningVi: result.meaningVi,
+        exampleEn: result.exampleEn,
+        memoryTip: result.memoryTip,
+        topic: result.topic,
+      }));
+    } catch (err) {
+      setAiError(err instanceof Error ? err.message : 'AI auto-fill failed. Please try again.');
+    } finally {
+      setIsAutoFilling(false);
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!form.term.trim() || !form.meaningVi.trim()) return;
+
+    const now = Date.now();
+    const isNew = !editingWord;
+    const wordToSave: VocabWord = editingWord
+      ? {
+          ...editingWord,
+          term: form.term.trim().slice(0, 100),
+          collocation: (form.collocation.trim() || form.term.trim()).slice(0, 160),
+          meaningVi: form.meaningVi.trim().slice(0, 240),
+          exampleEn: form.exampleEn.trim().slice(0, 320),
+          memoryTip: form.memoryTip.trim().slice(0, 320),
+          topic: form.topic.slice(0, 40),
+          updatedAt: now,
+        }
+      : {
+          id: `word-${now}-${Math.random().toString(36).slice(2, 7)}`,
+          term: form.term.trim().slice(0, 100),
+          collocation: (form.collocation.trim() || form.term.trim()).slice(0, 160),
+          meaningVi: form.meaningVi.trim().slice(0, 240),
+          exampleEn: form.exampleEn.trim().slice(0, 320),
+          memoryTip: form.memoryTip.trim().slice(0, 320),
+          topic: form.topic.slice(0, 40),
+          status: 'new',
+          srs: {
+            intervalDays: 0,
+            easeFactor: 2.5,
+            repetitions: 0,
+            nextReviewAt: now - 1000,
+          },
+          stats: {
+            reflexAttempts: 0,
+            reflexCorrect: 0,
+            avgResponseTimeMs: 0,
+            usedInRoleplayCount: 0,
+          },
+          createdAt: now,
+          updatedAt: now,
+        };
+
+    await onSaveWord(wordToSave, isNew);
+    setModalOpen(false);
+  };
+
+  return (
+    <div className="space-y-6 animate-fade-up">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+        <div>
+          <p className="text-xs font-semibold text-indigo-600">Kho từ · Vocab Bank</p>
+          <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-1">
+            Practical Chunks <span className="font-mono text-slate-400">({words.length})</span>
+          </h1>
+        </div>
+
+        <button
+          onClick={openAddModal}
+          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold shadow-sm transition self-start sm:self-auto whitespace-nowrap"
+        >
+          <Plus className="w-4 h-4" />
+          Add New Chunk
+        </button>
+      </div>
+
+      {/* Search & Filters */}
+      <div className="surface-card border border-slate-200/70 p-4 space-y-3">
+        <div className="relative">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search English chunk, collocation, or Vietnamese meaning..."
+            className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-50 border border-slate-200/70 text-sm text-slate-800 placeholder:text-slate-400"
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-xl">
+            {(['all', 'new', 'learning', 'reflex_ready', 'mastered_in_speech'] as const).map(
+              (st) => {
+                const active = statusFilter === st;
+                return (
+                  <button
+                    key={st}
+                    onClick={() => setStatusFilter(st)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition whitespace-nowrap ${
+                      active
+                        ? 'bg-white text-slate-900 shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {st === 'all' ? 'All' : STATUS_META[st].label}
+                  </button>
+                );
+              }
+            )}
+          </div>
+
+          <select
+            aria-label="Filter by topic"
+            value={topicFilter}
+            onChange={(e) => setTopicFilter(e.target.value)}
+            className="px-3 py-2 rounded-xl bg-slate-100 text-xs font-semibold text-slate-700"
+          >
+            {availableTopics.map((t) => (
+              <option key={t} value={t}>
+                Topic: {t}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      {/* Word Grid */}
+      {filteredWords.length === 0 ? (
+        <div className="surface-card border border-slate-200/70 p-10 text-center text-slate-500 text-sm">
+          No chunks match your current search or filter.
+        </div>
+      ) : (
+        <div className="grid sm:grid-cols-2 gap-4">
+          {filteredWords.map((word) => {
+            const meta = STATUS_META[word.status];
+            return (
+              <article
+                key={word.id}
+                className="surface-card border border-slate-200/70 p-5 flex flex-col justify-between transition hover:border-indigo-200"
+              >
+                <div className="space-y-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <div className="flex items-center gap-2 text-xs font-medium">
+                        <span className={`font-semibold ${meta.textClass}`}>{meta.label}</span>
+                        <span aria-hidden="true" className="text-slate-300">
+                          ·
+                        </span>
+                        <span className="text-slate-500">{word.topic}</span>
+                      </div>
+                      <h2 className="text-lg font-extrabold text-slate-900 mt-1">{word.term}</h2>
+                      <p className="text-xs font-semibold text-indigo-600">{word.collocation}</p>
+                    </div>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        onClick={() => speakText(`${word.collocation}. ${word.exampleEn}`)}
+                        title="Listen"
+                        aria-label={`Listen to ${word.term}`}
+                        className="p-2 rounded-lg text-indigo-600 hover:bg-indigo-50 transition"
+                      >
+                        <Volume2 className="w-4 h-4" />
+                      </button>
+                      <button
+                        onClick={() => openEditModal(word)}
+                        title="Edit"
+                        aria-label={`Edit ${word.term}`}
+                        className="p-2 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        onClick={() => onDeleteWord(word.id)}
+                        title="Delete"
+                        aria-label={`Delete ${word.term}`}
+                        className="p-2 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <p className="text-sm text-slate-700">{word.meaningVi}</p>
+
+                  {word.exampleEn && (
+                    <p className="text-xs italic text-slate-600 border-t border-slate-100 pt-2.5 leading-relaxed">
+                      &ldquo;{word.exampleEn}&rdquo;
+                    </p>
+                  )}
+
+                  {word.memoryTip && (
+                    <p className="text-xs text-amber-800 flex items-start gap-1.5">
+                      <Lightbulb className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-500" />
+                      <span>{word.memoryTip}</span>
+                    </p>
+                  )}
+                </div>
+
+                <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500 font-mono tabular-nums">
+                  <span>
+                    Reflex: <strong className="text-slate-700">{word.stats.reflexCorrect}</strong> ok
+                    {word.stats.avgResponseTimeMs > 0 &&
+                      ` (${(word.stats.avgResponseTimeMs / 1000).toFixed(1)}s)`}
+                  </span>
+                  <span>
+                    Roleplay:{' '}
+                    <strong className="text-slate-700">{word.stats.usedInRoleplayCount}/2</strong>
+                  </span>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Add / Edit Word Modal */}
+      {modalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/35 backdrop-blur-sm flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="vocab-modal-title"
+        >
+          <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full p-6 max-h-[92vh] overflow-y-auto animate-fade-up border border-slate-100">
+            <div className="flex items-center justify-between mb-4">
+              <h3 id="vocab-modal-title" className="text-lg font-bold text-slate-900">
+                {editingWord ? 'Edit Chunk' : 'Add New Chunk'}
+              </h3>
+              <button
+                onClick={() => setModalOpen(false)}
+                aria-label="Close modal"
+                className="p-2 rounded-xl text-slate-400 hover:bg-slate-100"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {aiError && (
+              <div className="mb-4 p-3 rounded-xl bg-rose-50 text-rose-700 text-xs flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{aiError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleSubmit} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  English Word / Phrasal Verb *
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    required
+                    maxLength={100}
+                    value={form.term}
+                    onChange={(e) => setForm({ ...form, term: e.target.value })}
+                    placeholder="e.g., figure out, break the ice"
+                    className="flex-1 px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAutoFill}
+                    disabled={!form.term.trim() || isAutoFilling}
+                    className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm disabled:opacity-50 transition whitespace-nowrap"
+                  >
+                    {isAutoFilling ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Sparkles className="w-3.5 h-3.5" />
+                    )}
+                    AI Auto-fill
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    Collocation / Chunk
+                  </label>
+                  <input
+                    maxLength={160}
+                    value={form.collocation}
+                    onChange={(e) => setForm({ ...form, collocation: e.target.value })}
+                    placeholder="e.g., figure out a solution"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Topic</label>
+                  <select
+                    value={form.topic}
+                    onChange={(e) => setForm({ ...form, topic: e.target.value })}
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm"
+                  >
+                    {TOPICS.map((t) => (
+                      <option key={t} value={t}>
+                        {t}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Vietnamese Meaning *
+                </label>
+                <input
+                  required
+                  maxLength={240}
+                  value={form.meaningVi}
+                  onChange={(e) => setForm({ ...form, meaningVi: e.target.value })}
+                  placeholder="Nghĩa tiếng Việt ngắn gọn, tự nhiên"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Contextual Example Sentence
+                </label>
+                <textarea
+                  rows={2}
+                  maxLength={320}
+                  value={form.exampleEn}
+                  onChange={(e) => setForm({ ...form, exampleEn: e.target.value })}
+                  placeholder="A natural sentence you would actually say..."
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Memory Tip (Mẹo nhớ)
+                </label>
+                <input
+                  maxLength={320}
+                  value={form.memoryTip}
+                  onChange={(e) => setForm({ ...form, memoryTip: e.target.value })}
+                  placeholder="Hình ảnh liên tưởng giúp nhớ lâu..."
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setModalOpen(false)}
+                  className="px-4 py-2.5 rounded-xl text-sm font-semibold text-slate-600 hover:bg-slate-100"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold shadow-sm"
+                >
+                  {editingWord ? 'Save Changes' : 'Add to Bank'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

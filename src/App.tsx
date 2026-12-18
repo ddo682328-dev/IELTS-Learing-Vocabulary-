@@ -1,0 +1,440 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Loader2 } from 'lucide-react';
+import { StudySession, TabId, ToastMessage, UserProfile, VocabWord } from './types';
+import {
+  deleteWord,
+  ensureCloudUserSeeded,
+  isFirebaseConfigured,
+  loadLocalData,
+  saveProfile,
+  saveSession,
+  saveWord,
+  signInWithGoogle,
+  signOutUser,
+  subscribeAuth,
+  subscribeCloudUserData,
+  testFirestoreConnection,
+} from './services/storage';
+import { computeUpdatedStreak, getTodayDateString } from './utils/srs';
+import { Layout } from './components/Layout';
+import { TodayView } from './components/TodayView';
+import { VocabBankView } from './components/VocabBankView';
+import { ReflexDrillView } from './components/ReflexDrillView';
+import { RoleplayView } from './components/RoleplayView';
+import { StatsView } from './components/StatsView';
+import { DailySessionFlow } from './components/DailySessionFlow';
+import { CelebrationBurst, CelebrationEvent } from './components/CelebrationBurst';
+import { ToastStack } from './components/ToastStack';
+
+export default function App() {
+  const [loading, setLoading] = useState(true);
+  const [activeTab, setActiveTab] = useState<TabId>('today');
+  const [inDailyLoop, setInDailyLoop] = useState(false);
+
+  const [storageMode, setStorageMode] = useState<'firebase' | 'local'>('local');
+  const [connectionState, setConnectionState] = useState<'connected' | 'offline'>('connected');
+  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [words, setWords] = useState<VocabWord[]>([]);
+  const [sessions, setSessions] = useState<StudySession[]>([]);
+
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const [celebration, setCelebration] = useState<CelebrationEvent | null>(null);
+  const wordsRef = useRef<VocabWord[]>([]);
+  wordsRef.current = words;
+
+  const pushToast = useCallback((tone: ToastMessage['tone'], text: string) => {
+    const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    setToasts((prev) => [...prev.slice(-2), { id, tone, text }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 4200);
+  }, []);
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  // Monitor browser online/offline & Firestore connectivity
+  useEffect(() => {
+    let mounted = true;
+    testFirestoreConnection().then((status) => {
+      if (!mounted) return;
+      setConnectionState(status);
+      if (status === 'offline') {
+        pushToast('warning', 'Offline mode — changes will sync once reconnected.');
+      }
+    });
+
+    const handleOffline = () => {
+      setConnectionState('offline');
+      pushToast('warning', 'Connection lost — practicing offline.');
+    };
+    const handleOnline = () => {
+      setConnectionState('connected');
+      pushToast('success', 'Back online — real-time sync active.');
+    };
+
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('online', handleOnline);
+    return () => {
+      mounted = false;
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('online', handleOnline);
+    };
+  }, [pushToast]);
+
+  // Persistent Auth + Real-Time Firestore onSnapshot Sync (with LocalStorage Guest fallback)
+  useEffect(() => {
+    let unsubCloudData: (() => void) | null = null;
+    let cancelled = false;
+
+    const unsubscribeAuth = subscribeAuth(async (fbUser) => {
+      if (unsubCloudData) {
+        unsubCloudData();
+        unsubCloudData = null;
+      }
+
+      setLoading(true);
+
+      if (fbUser && isFirebaseConfigured) {
+        try {
+          const seededNow = await ensureCloudUserSeeded(fbUser);
+          if (cancelled) return;
+
+          setStorageMode('firebase');
+          setProfile({
+            uid: fbUser.uid,
+            displayName: fbUser.displayName || 'IELTS Learner',
+            email: fbUser.email || '',
+            photoURL: fbUser.photoURL || undefined,
+            streakCount: 0,
+            lastStudyDate: '',
+            dailyGoal: 5,
+            createdAt: Date.now(),
+          });
+
+          unsubCloudData = subscribeCloudUserData(fbUser, {
+            onProfile: (p) => {
+              setProfile(p);
+              setLoading(false);
+            },
+            onWords: (w) => {
+              setWords(w);
+              setLoading(false);
+            },
+            onSessions: (s) => {
+              setSessions(s);
+            },
+            onError: (err) => {
+              const msg = err instanceof Error ? err.message : '';
+              if (msg.includes('offline') || msg.includes('network')) {
+                setConnectionState('offline');
+                pushToast('warning', 'Offline — showing cached data until reconnected.');
+              } else {
+                pushToast('error', 'Cloud sync error. Please check your permissions or connection.');
+              }
+            },
+          });
+
+          if (seededNow) {
+            pushToast('success', 'Welcome! Seeded 8 practical starter chunks to your cloud bank.');
+          } else {
+            pushToast('success', 'Real-time Cloud Sync connected.');
+          }
+          return;
+        } catch (err) {
+          console.error('Cloud initialization failed, falling back to local mode:', err);
+          pushToast('warning', 'Could not connect to Cloud Sync — running in Local Guest mode.');
+        }
+      }
+
+      if (cancelled) return;
+      const local = loadLocalData();
+      setProfile(local.profile);
+      setWords(local.words);
+      setSessions(local.sessions);
+      setStorageMode('local');
+      setLoading(false);
+    });
+
+    return () => {
+      cancelled = true;
+      unsubscribeAuth();
+      if (unsubCloudData) unsubCloudData();
+    };
+  }, [pushToast]);
+
+  const handleSaveWord = useCallback(
+    async (word: VocabWord, isNew = false) => {
+      if (!profile) return;
+
+      const prevWord = wordsRef.current.find((w) => w.id === word.id);
+      const justMastered =
+        prevWord &&
+        prevWord.status !== 'mastered_in_speech' &&
+        word.status === 'mastered_in_speech';
+
+      setWords((prev) => {
+        const idx = prev.findIndex((w) => w.id === word.id);
+        if (idx >= 0) {
+          const next = [...prev];
+          next[idx] = word;
+          return next;
+        }
+        return [word, ...prev];
+      });
+
+      if (justMastered) {
+        setCelebration({
+          id: Date.now(),
+          title: `Mastered in Speech: "${word.term}"`,
+          subtitle: 'You used this chunk naturally across 2 real conversations!',
+        });
+      }
+
+      try {
+        await saveWord(profile.uid, word, storageMode, isNew);
+      } catch {
+        pushToast('warning', 'Saved locally — cloud sync will retry when online.');
+      }
+    },
+    [profile, storageMode, pushToast]
+  );
+
+  const handleUpdateWord = useCallback(
+    async (word: VocabWord) => {
+      await handleSaveWord(word, false);
+    },
+    [handleSaveWord]
+  );
+
+  const handleAddSuggestedWord = useCallback(
+    async (word: VocabWord) => {
+      await handleSaveWord(word, true);
+      pushToast('success', `Saved "${word.term}" to your Vocab Bank.`);
+    },
+    [handleSaveWord, pushToast]
+  );
+
+  const handleDeleteWord = useCallback(
+    async (wordId: string) => {
+      if (!profile) return;
+      setWords((prev) => prev.filter((w) => w.id !== wordId));
+      try {
+        await deleteWord(profile.uid, wordId, storageMode);
+      } catch {
+        pushToast('error', 'Failed to delete chunk from cloud.');
+      }
+    },
+    [profile, storageMode, pushToast]
+  );
+
+  const handleUpdateDailyGoal = useCallback(
+    async (goal: number) => {
+      if (!profile) return;
+      const updatedProfile: UserProfile = { ...profile, dailyGoal: goal };
+      setProfile(updatedProfile);
+      try {
+        await saveProfile(updatedProfile, storageMode);
+        pushToast('success', `Daily target updated to ${goal} chunks.`);
+      } catch {
+        pushToast('warning', 'Could not sync daily target right now.');
+      }
+    },
+    [profile, storageMode, pushToast]
+  );
+
+  const recordSessionAndStreak = useCallback(
+    async (session: StudySession) => {
+      if (!profile) return;
+
+      const todayKey = getTodayDateString();
+      const practicedTodayBefore = new Set(
+        sessions
+          .filter((s) => getTodayDateString(new Date(s.completedAt)) === todayKey)
+          .flatMap((s) => s.wordsPracticed)
+      ).size;
+
+      const practicedTodayAfter = new Set([
+        ...sessions
+          .filter((s) => getTodayDateString(new Date(s.completedAt)) === todayKey)
+          .flatMap((s) => s.wordsPracticed),
+        ...session.wordsPracticed,
+      ]).size;
+
+      setSessions((prev) => [session, ...prev]);
+
+      const streakUpdate = computeUpdatedStreak(profile.streakCount, profile.lastStudyDate);
+      const updatedProfile: UserProfile = {
+        ...profile,
+        streakCount: streakUpdate.streakCount,
+        lastStudyDate: streakUpdate.lastStudyDate,
+      };
+      setProfile(updatedProfile);
+
+      // Celebrate when completing a Daily Session or crossing the daily chunk goal!
+      const hitGoalNow =
+        session.type === 'daily' ||
+        (practicedTodayBefore < profile.dailyGoal && practicedTodayAfter >= profile.dailyGoal);
+
+      if (hitGoalNow) {
+        setCelebration({
+          id: Date.now(),
+          title:
+            session.type === 'daily'
+              ? `Daily Goal Hit · ${streakUpdate.streakCount}-Day Streak!`
+              : `Daily Goal Reached (${practicedTodayAfter}/${profile.dailyGoal} chunks)!`,
+          subtitle: 'Keep building automatic spoken reflex every day.',
+        });
+      }
+
+      try {
+        await saveSession(profile.uid, session, storageMode);
+        await saveProfile(updatedProfile, storageMode);
+      } catch {
+        pushToast('warning', 'Session recorded locally — cloud sync pending.');
+      }
+    },
+    [profile, sessions, storageMode, pushToast]
+  );
+
+  const handleGoogleSignIn = async () => {
+    try {
+      await signInWithGoogle();
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        pushToast('info', 'Google sign-in closed. Continuing in Local Guest mode.');
+      } else if (code === 'auth/popup-blocked') {
+        pushToast('warning', 'Sign-in popup was blocked by your browser. Please allow popups and try again.');
+      } else if (code === 'auth/unauthorized-domain') {
+        pushToast('warning', 'This domain is not authorized for Firebase sign-in yet.');
+      } else {
+        console.error('Google sign-in failed:', err);
+        pushToast('error', `Google sign-in failed${code ? ` (${code})` : ''}. Continuing in Local Guest mode.`);
+      }
+    }
+  };
+
+  const handleSignOut = async () => {
+    try {
+      await signOutUser();
+      pushToast('info', 'Signed out — switched to Local Guest mode.');
+    } catch (err) {
+      console.error('Sign-out failed:', err);
+    }
+  };
+
+  if (loading || !profile) {
+    return (
+      <div className="min-h-screen bg-pastel-mesh flex flex-col items-center justify-center gap-3 text-indigo-600">
+        <Loader2 className="w-8 h-8 animate-spin" />
+        <p className="text-sm font-semibold text-slate-600">
+          Syncing IELTS Learning Vocabulary...
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      <CelebrationBurst event={celebration} onDone={() => setCelebration(null)} />
+      <ToastStack toasts={toasts} onDismiss={dismissToast} />
+
+      <Layout
+        activeTab={activeTab}
+        onChangeTab={(tab) => {
+          setInDailyLoop(false);
+          setActiveTab(tab);
+        }}
+        profile={profile}
+        storageMode={storageMode}
+        connectionState={connectionState}
+        onGoogleSignIn={handleGoogleSignIn}
+        onSignOut={handleSignOut}
+        onUpdateDailyGoal={handleUpdateDailyGoal}
+      >
+        {inDailyLoop ? (
+          <DailySessionFlow
+            words={words}
+            dailyGoal={profile.dailyGoal}
+            onWordUpdated={handleUpdateWord}
+            onFinishDailySession={recordSessionAndStreak}
+            onClose={() => {
+              setInDailyLoop(false);
+              setActiveTab('today');
+            }}
+          />
+        ) : (
+          <>
+            {activeTab === 'today' && (
+              <TodayView
+                profile={profile}
+                words={words}
+                sessions={sessions}
+                storageMode={storageMode}
+                onStartDailySession={() => setInDailyLoop(true)}
+                onNavigate={setActiveTab}
+                onGoogleSignIn={handleGoogleSignIn}
+              />
+            )}
+
+            {activeTab === 'vocab' && (
+              <VocabBankView
+                words={words}
+                onSaveWord={handleSaveWord}
+                onDeleteWord={handleDeleteWord}
+              />
+            )}
+
+            {activeTab === 'reflex' && (
+              <ReflexDrillView
+                words={words}
+                onWordUpdated={handleUpdateWord}
+                onCompleteSession={async (res) => {
+                  await recordSessionAndStreak({
+                    id: `reflex-${Date.now()}`,
+                    type: 'reflex',
+                    completedAt: Date.now(),
+                    score: res.score,
+                    avgResponseTimeMs: res.avgResponseTimeMs,
+                    wordsPracticed: res.wordIds,
+                    missionsCompleted: [],
+                  });
+                }}
+              />
+            )}
+
+            {activeTab === 'roleplay' && (
+              <RoleplayView
+                words={words}
+                onWordUpdated={handleUpdateWord}
+                onAddSuggestedWord={handleAddSuggestedWord}
+                onCompleteSession={async (res) => {
+                  await recordSessionAndStreak({
+                    id: `roleplay-${Date.now()}`,
+                    type: 'roleplay',
+                    completedAt: Date.now(),
+                    score: res.score,
+                    wordsPracticed: res.wordIds,
+                    missionsCompleted: res.missionsCompletedIds,
+                    feedbackSummary: res.feedbackSummary,
+                  });
+                }}
+              />
+            )}
+
+            {activeTab === 'stats' && (
+              <StatsView
+                profile={profile}
+                words={words}
+                sessions={sessions}
+                onNavigate={setActiveTab}
+              />
+            )}
+          </>
+        )}
+      </Layout>
+    </>
+  );
+}

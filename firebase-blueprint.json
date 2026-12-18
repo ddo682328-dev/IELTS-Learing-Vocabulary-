@@ -1,0 +1,180 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Learner account profile, daily study streak, and daily chunk goal.",
+      "type": "object",
+      "properties": {
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "streakCount": {
+          "type": "integer"
+        },
+        "lastStudyDate": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^(|[0-9]{4}-[0-9]{2}-[0-9]{2})$"
+        },
+        "dailyGoal": {
+          "type": "integer"
+        },
+        "seeded": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "displayName",
+        "email",
+        "streakCount",
+        "lastStudyDate",
+        "dailyGoal",
+        "seeded",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "VocabWord": {
+      "title": "VocabWord",
+      "description": "Practical English vocabulary chunk with SM-2 SRS schedule and reflex/roleplay mastery stats.",
+      "type": "object",
+      "properties": {
+        "term": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "collocation": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "meaningVi": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "exampleEn": {
+          "type": "string",
+          "maxLength": 320
+        },
+        "memoryTip": {
+          "type": "string",
+          "maxLength": 320
+        },
+        "topic": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "status": {
+          "type": "string",
+          "enum": ["new", "learning", "reflex_ready", "mastered_in_speech"]
+        },
+        "srs": {
+          "type": "object",
+          "description": "SM-2 scheduling fields: intervalDays, easeFactor, repetitions, nextReviewAt"
+        },
+        "stats": {
+          "type": "object",
+          "description": "Reflex & roleplay performance counters"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "term",
+        "collocation",
+        "meaningVi",
+        "exampleEn",
+        "memoryTip",
+        "topic",
+        "status",
+        "srs",
+        "stats",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StudySession": {
+      "title": "StudySession",
+      "description": "Completed daily loop, speed reflex drill, or AI roleplay session record.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["daily", "reflex", "roleplay"]
+        },
+        "completedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "score": {
+          "type": "integer"
+        },
+        "avgResponseTimeMs": {
+          "type": "integer",
+          "description": "Optional average reflex response time in milliseconds for reflex or daily sessions"
+        },
+        "wordsPracticed": {
+          "type": "array",
+          "description": "Up to 50 word IDs practiced during the session"
+        },
+        "missionsCompleted": {
+          "type": "array",
+          "description": "Up to 20 mission word IDs completed during roleplay"
+        },
+        "feedbackSummary": {
+          "type": "object",
+          "description": "Optional roleplay feedback summary with usedWords, missedWords, and corrections"
+        }
+      },
+      "required": [
+        "type",
+        "completedAt",
+        "score",
+        "wordsPracticed",
+        "missionsCompleted"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private learner profile document scoped strictly to the authenticated owner."
+    },
+    "/users/{userId}/words/{wordId}": {
+      "schema": { "$ref": "#/entities/VocabWord" },
+      "description": "Learner vocabulary chunks and spaced repetition progress."
+    },
+    "/users/{userId}/sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/StudySession" },
+      "description": "Immutable completed practice session history."
+    }
+  }
+}

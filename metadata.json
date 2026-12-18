@@ -1,0 +1,6 @@
+{
+  "name": "EchoVocab",
+  "description": "Speak English with fast reflex using SM-2 spaced repetition, 5-second speed reflex drills, and mission-based AI roleplay conversations.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
