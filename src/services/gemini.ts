@@ -1,7 +1,7 @@
 import { GoogleGenAI } from '@google/genai';
 import { RoleplayEvalResponse, RoleplayMessage, RoleplayScenario } from '../types';
 
-const MODEL_NAME = 'gemini-2.5-flash';
+const MODEL_NAME = 'gemini-3.5-flash-lite';
 const VALID_TOPICS = new Set(['Daily', 'Work', 'Social', 'Travel', 'Tech', 'General']);
 
 export interface AutoFillResult {
