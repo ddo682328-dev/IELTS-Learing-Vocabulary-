@@ -1,4 +1,8 @@
+import { GoogleGenAI } from '@google/genai';
 import { RoleplayEvalResponse, RoleplayMessage, RoleplayScenario } from '../types';
+
+const MODEL_NAME = 'gemini-2.5-flash';
+const VALID_TOPICS = new Set(['Daily', 'Work', 'Social', 'Travel', 'Tech', 'General']);
 
 export interface AutoFillResult {
   collocation: string;
@@ -8,32 +12,108 @@ export interface AutoFillResult {
   topic: string;
 }
 
-/**
- * AI Auto-fill for Vocab Bank via server-side Gemini endpoint
- */
-export async function autoFillVocabWithAI(term: string): Promise<AutoFillResult> {
-  const response = await fetch('/api/vocab/autofill', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ term }),
-  });
-
-  const data = (await response.json()) as AutoFillResult & { error?: string };
-  if (!response.ok) {
-    throw new Error(data.error || 'Could not auto-fill vocabulary with AI.');
+function resolveGeminiApiKey(): string {
+  const viteKey = (import.meta.env.VITE_GEMINI_API_KEY || '').trim();
+  if (viteKey && !viteKey.startsWith('MY_')) {
+    return viteKey;
   }
 
+  const previewKey = (process.env.GEMINI_API_KEY || '').trim();
+  if (previewKey && !previewKey.startsWith('MY_')) {
+    return previewKey;
+  }
+
+  return '';
+}
+
+function getAiClient(): GoogleGenAI {
+  const apiKey = resolveGeminiApiKey();
+  if (!apiKey) {
+    throw new Error(
+      'Gemini API key is not configured. Set VITE_GEMINI_API_KEY in your environment variables (e.g., Vercel Project Settings) or GEMINI_API_KEY in AI Studio Secrets.'
+    );
+  }
+  return new GoogleGenAI({ apiKey });
+}
+
+async function withRetry<T>(fn: () => Promise<T>, maxAttempts = 3): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      return await fn();
+    } catch (err: unknown) {
+      lastError = err;
+      const status = (err as { status?: number })?.status;
+      const isRetryable = !status || status >= 500 || status === 429;
+      if (!isRetryable || attempt === maxAttempts) break;
+      await new Promise((resolve) => setTimeout(resolve, 400 * Math.pow(2, attempt - 1)));
+    }
+  }
+  throw lastError;
+}
+
+function extractJsonText(raw?: string): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '{}';
+  // Strip markdown code fences if the model ever wraps JSON
+  const fenceMatch = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  return fenceMatch ? fenceMatch[1].trim() : trimmed;
+}
+
+/**
+ * Client-side AI Auto-fill for Vocab Bank using @google/genai Interactions API
+ */
+export async function autoFillVocabWithAI(term: string): Promise<AutoFillResult> {
+  const rawTerm = term.trim();
+  if (!rawTerm || rawTerm.length > 100) {
+    throw new Error('Please provide an English word or chunk (1-100 characters).');
+  }
+
+  const ai = getAiClient();
+  const interaction = await withRetry(() =>
+    ai.interactions.create({
+      model: MODEL_NAME,
+      input: `You are an expert English coach for Vietnamese learners preparing for IELTS.
+Generate practical learning data for the English word/chunk: "${rawTerm}".
+Return:
+- collocation: natural modern English collocation containing the chunk (max 80 chars)
+- meaningVi: concise natural Vietnamese meaning (max 150 chars)
+- exampleEn: 1 realistic everyday or IELTS spoken English sentence using the chunk (max 200 chars)
+- memoryTip: a short vivid Vietnamese memory tip (max 200 chars)
+- topic: one of Daily, Work, Social, Travel, Tech, General`,
+      store: false,
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: {
+          type: 'object',
+          properties: {
+            collocation: { type: 'string' },
+            meaningVi: { type: 'string' },
+            exampleEn: { type: 'string' },
+            memoryTip: { type: 'string' },
+            topic: { type: 'string' },
+          },
+          required: ['collocation', 'meaningVi', 'exampleEn', 'memoryTip', 'topic'],
+        },
+      },
+    })
+  );
+
+  const parsed = JSON.parse(extractJsonText(interaction.output_text)) as Partial<AutoFillResult>;
+  const topic = parsed.topic && VALID_TOPICS.has(parsed.topic) ? parsed.topic : 'Daily';
+
   return {
-    collocation: data.collocation || term,
-    meaningVi: data.meaningVi || '',
-    exampleEn: data.exampleEn || '',
-    memoryTip: data.memoryTip || '',
-    topic: data.topic || 'Daily',
+    collocation: (parsed.collocation || rawTerm).slice(0, 120),
+    meaningVi: (parsed.meaningVi || '').slice(0, 200),
+    exampleEn: (parsed.exampleEn || '').slice(0, 300),
+    memoryTip: (parsed.memoryTip || '').slice(0, 300),
+    topic,
   };
 }
 
 /**
- * Mission-Based AI Roleplay Evaluator via server-side Gemini endpoint
+ * Client-side Mission-Based AI Roleplay Evaluator using @google/genai Interactions API
  */
 export async function evaluateRoleplayTurn(params: {
   scenario: RoleplayScenario;
@@ -47,41 +127,114 @@ export async function evaluateRoleplayTurn(params: {
   const {
     scenario,
     history,
-    userMessage,
+    userMessage: rawUserMessage,
     targetWords,
     alreadyCompletedTerms,
     userTurnCount,
-    maxTurns,
+    maxTurns: rawMaxTurns,
   } = params;
 
-  const response = await fetch('/api/roleplay/evaluate', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      scenario: {
-        title: scenario.title,
-        description: `${scenario.setting}. Goal: ${scenario.goal}`,
-        roleAi: scenario.roleAi,
-        roleUser: scenario.roleUser,
-      },
-      history: history.map((m) => ({ sender: m.sender, text: m.text })),
-      userMessage,
-      targetTerms: targetWords.map((w) => w.term),
-      alreadyCompletedTerms,
-      userTurnCount,
-      maxTurns,
-    }),
-  });
-
-  const data = (await response.json()) as RoleplayEvalResponse & { error?: string };
-  if (!response.ok) {
-    throw new Error(data.error || 'Could not evaluate roleplay turn with AI.');
+  const userMessage = rawUserMessage.trim();
+  if (!userMessage || userMessage.length > 600) {
+    throw new Error('Message must be between 1 and 600 characters.');
   }
 
+  const targetTerms = targetWords
+    .map((w) => w.term)
+    .filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+    .slice(0, 6);
+  const completedTerms = alreadyCompletedTerms.slice(0, 6);
+  const maxTurns = Math.min(10, Math.max(1, Number(rawMaxTurns) || 5));
+  const turnCount = Number(userTurnCount) || 1;
+  const description = `${scenario.setting}. Goal: ${scenario.goal}`;
+
+  const transcript = history
+    .slice(-12)
+    .map((m) => `${m.sender === 'ai' ? scenario.roleAi : 'User'}: ${String(m.text).slice(0, 400)}`)
+    .join('\n');
+
+  const prompt = `You are playing the role of "${scenario.roleAi}" in a realistic, casual English roleplay scenario: "${scenario.title}" (${description}).
+The user is playing "${scenario.roleUser}".
+
+Conversation so far:
+${transcript}
+User's latest message (Turn ${turnCount} of ${maxTurns}): "${userMessage}"
+
+Target mission phrases the user is practicing: ${JSON.stringify(targetTerms)}
+Mission phrases already completed in earlier turns: ${JSON.stringify(completedTerms)}
+
+STRICT RULES:
+1. "reply": Respond completely IN CHARACTER as ${scenario.roleAi} in 1-3 natural spoken sentences. NEVER correct grammar or mention missions in "reply". Keep the conversation flowing naturally and gently create openings for any remaining mission words. If this is turn ${maxTurns} or all missions are done (and turn >= 3), wrap up the conversation warmly.
+2. "usedTargetWords": Array of exact strings from ${JSON.stringify(targetTerms)} that the user used naturally and correctly in their LATEST message (allow normal verb tense/inflection like "figured out" for "figure out").
+3. "corrections": Array (0 to 1 item for this latest message) ONLY if the user's latest message has a grammar error or sounds unnatural/translated from Vietnamese. Provide "original" (the user's phrase), "natural" (native phrasing), and "reasonVi" (short explanation in Vietnamese). Return empty array [] if the user's sentence is already natural.
+4. "isSessionComplete": true if turn >= ${maxTurns}, or if all target words (including earlier turns + this turn) are completed and turn >= 3.`;
+
+  const ai = getAiClient();
+  const interaction = await withRetry(() =>
+    ai.interactions.create({
+      model: MODEL_NAME,
+      input: prompt,
+      store: false,
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: {
+          type: 'object',
+          properties: {
+            reply: { type: 'string' },
+            usedTargetWords: {
+              type: 'array',
+              items: { type: 'string' },
+            },
+            corrections: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  original: { type: 'string' },
+                  natural: { type: 'string' },
+                  reasonVi: { type: 'string' },
+                },
+                required: ['original', 'natural', 'reasonVi'],
+              },
+            },
+            isSessionComplete: { type: 'boolean' },
+          },
+          required: ['reply', 'usedTargetWords', 'corrections', 'isSessionComplete'],
+        },
+      },
+    })
+  );
+
+  const parsed = JSON.parse(extractJsonText(interaction.output_text)) as {
+    reply?: string;
+    usedTargetWords?: string[];
+    corrections?: Array<{ original: string; natural: string; reasonVi: string }>;
+    isSessionComplete?: boolean;
+  };
+
+  const validTargetSet = new Set(targetTerms.map((t) => t.toLowerCase()));
+  const usedTargetWords = Array.isArray(parsed.usedTargetWords)
+    ? parsed.usedTargetWords.filter(
+        (t): t is string => typeof t === 'string' && validTargetSet.has(t.toLowerCase())
+      )
+    : [];
+
+  const corrections = Array.isArray(parsed.corrections)
+    ? parsed.corrections
+        .filter((c) => c && typeof c.original === 'string' && typeof c.natural === 'string')
+        .slice(0, 2)
+        .map((c) => ({
+          original: c.original.slice(0, 250),
+          natural: c.natural.slice(0, 250),
+          reasonVi: String(c.reasonVi || '').slice(0, 300),
+        }))
+    : [];
+
   return {
-    reply: data.reply || "That's awesome! Tell me a bit more about it.",
-    usedTargetWords: Array.isArray(data.usedTargetWords) ? data.usedTargetWords : [],
-    corrections: Array.isArray(data.corrections) ? data.corrections : [],
-    isSessionComplete: Boolean(data.isSessionComplete) || userTurnCount >= maxTurns,
+    reply: (parsed.reply || "That's awesome! Tell me a bit more about it.").slice(0, 600),
+    usedTargetWords,
+    corrections,
+    isSessionComplete: Boolean(parsed.isSessionComplete) || turnCount >= maxTurns,
   };
 }
