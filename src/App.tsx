@@ -86,9 +86,20 @@ export default function App() {
   // Persistent Auth + Real-Time Firestore onSnapshot Sync (with LocalStorage Guest fallback)
   useEffect(() => {
     let unsubCloudData: (() => void) | null = null;
+    let loadFallbackTimer: number | null = null;
     let cancelled = false;
+    let authSeq = 0;
+
+    const clearLoadFallback = () => {
+      if (loadFallbackTimer !== null) {
+        window.clearTimeout(loadFallbackTimer);
+        loadFallbackTimer = null;
+      }
+    };
 
     const unsubscribeAuth = subscribeAuth(async (fbUser) => {
+      const currentSeq = ++authSeq;
+      clearLoadFallback();
       if (unsubCloudData) {
         unsubCloudData();
         unsubCloudData = null;
@@ -99,7 +110,7 @@ export default function App() {
       if (fbUser && isFirebaseConfigured) {
         try {
           const seededNow = await ensureCloudUserSeeded(fbUser);
-          if (cancelled) return;
+          if (cancelled || currentSeq !== authSeq) return;
 
           setStorageMode('firebase');
           setProfile({
@@ -113,26 +124,47 @@ export default function App() {
             createdAt: Date.now(),
           });
 
+          let resolvedInitialLoad = false;
+          const finishLoading = () => {
+            if (!resolvedInitialLoad && !cancelled && currentSeq === authSeq) {
+              resolvedInitialLoad = true;
+              clearLoadFallback();
+              setLoading(false);
+            }
+          };
+
+          loadFallbackTimer = window.setTimeout(finishLoading, 4000);
+
           unsubCloudData = subscribeCloudUserData(fbUser, {
             onProfile: (p) => {
+              if (cancelled || currentSeq !== authSeq) return;
               setProfile(p);
-              setLoading(false);
+              finishLoading();
             },
             onWords: (w) => {
+              if (cancelled || currentSeq !== authSeq) return;
               setWords(w);
-              setLoading(false);
+              finishLoading();
             },
             onSessions: (s) => {
+              if (cancelled || currentSeq !== authSeq) return;
               setSessions(s);
             },
             onError: (err) => {
-              const msg = err instanceof Error ? err.message : '';
-              if (msg.includes('offline') || msg.includes('network')) {
+              if (cancelled || currentSeq !== authSeq) return;
+              const code = (err as { code?: string })?.code || '';
+              const msg = (err instanceof Error ? err.message : '').toLowerCase();
+              if (code === 'unavailable' || msg.includes('offline') || msg.includes('network')) {
                 setConnectionState('offline');
                 pushToast('warning', 'Offline — showing cached data until reconnected.');
+              } else if (code === 'resource-exhausted') {
+                pushToast('warning', 'Cloud sync quota reached — changes will stay cached locally.');
+              } else if (code === 'permission-denied') {
+                pushToast('error', 'Cloud sync permission denied. Please verify your account.');
               } else {
                 pushToast('error', 'Cloud sync error. Please check your permissions or connection.');
               }
+              finishLoading();
             },
           });
 
@@ -148,7 +180,7 @@ export default function App() {
         }
       }
 
-      if (cancelled) return;
+      if (cancelled || currentSeq !== authSeq) return;
       const local = loadLocalData();
       setProfile(local.profile);
       setWords(local.words);
@@ -159,6 +191,7 @@ export default function App() {
 
     return () => {
       cancelled = true;
+      clearLoadFallback();
       unsubscribeAuth();
       if (unsubCloudData) unsubCloudData();
     };
@@ -309,6 +342,8 @@ export default function App() {
         pushToast('warning', 'Sign-in popup was blocked by your browser. Please allow popups and try again.');
       } else if (code === 'auth/unauthorized-domain') {
         pushToast('warning', 'This domain is not authorized for Firebase sign-in yet.');
+      } else if (code === 'auth/network-request-failed') {
+        pushToast('warning', 'Network error during Google sign-in. Check your connection and try again.');
       } else {
         console.error('Google sign-in failed:', err);
         pushToast('error', `Google sign-in failed${code ? ` (${code})` : ''}. Continuing in Local Guest mode.`);

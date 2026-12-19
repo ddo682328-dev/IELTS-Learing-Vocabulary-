@@ -267,6 +267,40 @@ export class GeminiLiveClient {
   private options: LiveSessionOptions | null = null;
   private lastAiSpeechEndedAt = 0;
   private awaitingUserFirstSpeech = false;
+  private lifecycleListenersAttached = false;
+
+  private boundPageHide = () => {
+    this.disconnect();
+  };
+
+  private boundVisibilityChange = () => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'visible' && !this.isClosed) {
+      if (this.inputCtx && (this.inputCtx.state === 'suspended' || (this.inputCtx.state as string) === 'interrupted')) {
+        this.inputCtx.resume().catch(() => {});
+      }
+      if (this.outputCtx && (this.outputCtx.state === 'suspended' || (this.outputCtx.state as string) === 'interrupted')) {
+        this.outputCtx.resume().catch(() => {});
+      }
+    }
+  };
+
+  private attachLifecycleListeners(): void {
+    if (this.lifecycleListenersAttached || typeof window === 'undefined') return;
+    window.addEventListener('pagehide', this.boundPageHide);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', this.boundVisibilityChange);
+    }
+    this.lifecycleListenersAttached = true;
+  }
+
+  private detachLifecycleListeners(): void {
+    if (!this.lifecycleListenersAttached || typeof window === 'undefined') return;
+    window.removeEventListener('pagehide', this.boundPageHide);
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.boundVisibilityChange);
+    }
+    this.lifecycleListenersAttached = false;
+  }
 
   async connect(options: LiveSessionOptions): Promise<void> {
     this.disconnect();
@@ -279,17 +313,24 @@ export class GeminiLiveClient {
     this.lastAiSpeechEndedAt = 0;
     this.awaitingUserFirstSpeech = false;
     this.setState('connecting');
+    this.attachLifecycleListeners();
+
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore
+      }
+    }
 
     try {
       const liveAi = getLiveAiClient();
 
-      // Prepare Web Audio contexts inside the user gesture call stack
+      // Prepare Web Audio contexts inside the user gesture call stack.
+      // Keep inputCtx at native hardware rate so Safari/Firefox never throw NotSupportedError
+      // when connecting a 44.1kHz/48kHz mic stream; forwardMicFrame downsamples to 16kHz PCM.
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      try {
-        this.inputCtx = new AudioCtx({ sampleRate: INPUT_SAMPLE_RATE });
-      } catch {
-        this.inputCtx = new AudioCtx();
-      }
+      this.inputCtx = new AudioCtx();
       try {
         this.outputCtx = new AudioCtx({ sampleRate: OUTPUT_SAMPLE_RATE });
       } catch {
@@ -650,6 +691,13 @@ export class GeminiLiveClient {
   private enqueuePcmAudioChunk(base64Pcm: string): void {
     if (!this.outputCtx || this.isClosed) return;
 
+    if (
+      this.outputCtx.state === 'suspended' ||
+      (this.outputCtx.state as string) === 'interrupted'
+    ) {
+      this.outputCtx.resume().catch(() => {});
+    }
+
     const samples = pcm16Base64ToFloat32(base64Pcm);
     if (samples.length === 0) return;
 
@@ -858,6 +906,7 @@ export class GeminiLiveClient {
 
   disconnect(): void {
     this.isClosed = true;
+    this.detachLifecycleListeners();
     this.cleanupAudioOnly();
 
     if (this.activeSession) {

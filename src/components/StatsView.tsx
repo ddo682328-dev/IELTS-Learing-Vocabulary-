@@ -101,7 +101,11 @@ export const StatsView: React.FC<StatsViewProps> = ({
       new: 0,
     };
     words.forEach((w) => {
-      counts[w.status] = (counts[w.status] || 0) + 1;
+      if (w.status in counts) {
+        counts[w.status] += 1;
+      } else {
+        counts.new += 1;
+      }
     });
     return (Object.keys(STATUS_COLORS) as Array<keyof typeof STATUS_COLORS>).map((key) => ({
       key,

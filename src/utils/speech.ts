@@ -35,19 +35,45 @@ export function speakText(text: string, customRate?: number): void {
   }
 }
 
-export function playSoundEffect(type: 'correct' | 'wrong' | 'mission'): void {
-  if (typeof window === 'undefined') return;
+let sharedSfxCtx: AudioContext | null = null;
+
+function getSfxAudioContext(): AudioContext | null {
+  if (typeof window === 'undefined') return null;
   const AudioCtx =
     window.AudioContext ||
     (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-  if (!AudioCtx) return;
+  if (!AudioCtx) return null;
 
   try {
-    const ctx = new AudioCtx();
+    if (!sharedSfxCtx || sharedSfxCtx.state === 'closed') {
+      sharedSfxCtx = new AudioCtx();
+    }
+    if (sharedSfxCtx.state === 'suspended') {
+      sharedSfxCtx.resume().catch(() => {});
+    }
+    return sharedSfxCtx;
+  } catch {
+    return null;
+  }
+}
+
+export function playSoundEffect(type: 'correct' | 'wrong' | 'mission'): void {
+  const ctx = getSfxAudioContext();
+  if (!ctx) return;
+
+  try {
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.connect(gain);
     gain.connect(ctx.destination);
+    osc.onended = () => {
+      try {
+        osc.disconnect();
+        gain.disconnect();
+      } catch {
+        // ignore
+      }
+    };
 
     const now = ctx.currentTime;
     if (type === 'correct') {

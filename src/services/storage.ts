@@ -39,6 +39,39 @@ const LOCAL_KEYS = {
   sessions: 'echovocab_sessions_v1',
 };
 
+function safeReadJson<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(fallback)) {
+      return (Array.isArray(parsed) ? parsed : fallback) as T;
+    }
+    return (parsed && typeof parsed === 'object' ? parsed : fallback) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function safeWriteJson(key: string, value: unknown): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Ignore storage quota or private browsing restrictions
+  }
+}
+
+function assertMatchingAuthUid(targetUid: string, path: string, op: OperationType): void {
+  const currentUid = auth.currentUser?.uid;
+  if (!currentUid || currentUid !== targetUid) {
+    handleFirestoreError(
+      new Error('Authenticated user mismatch; write aborted to protect user data isolation.'),
+      op,
+      path
+    );
+  }
+}
+
 const DATE_PATTERN = /^(|[0-9]{4}-[0-9]{2}-[0-9]{2})$/;
 
 function clampString(val: string | undefined, max: number): string {
@@ -125,18 +158,21 @@ export function loadLocalData(): {
   words: VocabWord[];
   sessions: StudySession[];
 } {
-  const rawProfile = localStorage.getItem(LOCAL_KEYS.profile);
-  const rawWords = localStorage.getItem(LOCAL_KEYS.words);
-  const rawSessions = localStorage.getItem(LOCAL_KEYS.sessions);
-
-  const profile: UserProfile = rawProfile ? JSON.parse(rawProfile) : createGuestProfile();
-  let words: VocabWord[] = rawWords ? JSON.parse(rawWords) : [];
-  if (!rawWords) {
-    words = createSeedWords();
-    localStorage.setItem(LOCAL_KEYS.words, JSON.stringify(words));
+  let hasStoredWords = false;
+  try {
+    hasStoredWords = Boolean(localStorage.getItem(LOCAL_KEYS.words));
+  } catch {
+    hasStoredWords = false;
   }
-  const sessions: StudySession[] = rawSessions ? JSON.parse(rawSessions) : [];
-  localStorage.setItem(LOCAL_KEYS.profile, JSON.stringify(profile));
+
+  const profile = safeReadJson<UserProfile>(LOCAL_KEYS.profile, createGuestProfile());
+  let words = safeReadJson<VocabWord[]>(LOCAL_KEYS.words, []);
+  if (!hasStoredWords) {
+    words = createSeedWords();
+    safeWriteJson(LOCAL_KEYS.words, words);
+  }
+  const sessions = safeReadJson<StudySession[]>(LOCAL_KEYS.sessions, []);
+  safeWriteJson(LOCAL_KEYS.profile, profile);
 
   return { profile, words, sessions };
 }
@@ -338,6 +374,7 @@ export async function saveProfile(
 
   if (mode === 'firebase') {
     const userPath = `users/${profile.uid}`;
+    assertMatchingAuthUid(profile.uid, userPath, OperationType.UPDATE);
     try {
       await updateDoc(doc(db, 'users', profile.uid), {
         displayName: safeName,
@@ -350,16 +387,13 @@ export async function saveProfile(
       handleFirestoreError(error, OperationType.UPDATE, userPath);
     }
   } else {
-    localStorage.setItem(
-      LOCAL_KEYS.profile,
-      JSON.stringify({
-        ...profile,
-        displayName: safeName,
-        streakCount: safeStreak,
-        lastStudyDate: safeDate,
-        dailyGoal: safeGoal,
-      })
-    );
+    safeWriteJson(LOCAL_KEYS.profile, {
+      ...profile,
+      displayName: safeName,
+      streakCount: safeStreak,
+      lastStudyDate: safeDate,
+      dailyGoal: safeGoal,
+    });
   }
 }
 
@@ -371,6 +405,7 @@ export async function saveWord(
 ): Promise<void> {
   if (mode === 'firebase') {
     const wordPath = `users/${uid}/words/${word.id}`;
+    assertMatchingAuthUid(uid, wordPath, isNew ? OperationType.CREATE : OperationType.UPDATE);
     const payload = sanitizeWordPayload(word);
     try {
       if (isNew) {
@@ -380,10 +415,23 @@ export async function saveWord(
           updatedAt: serverTimestamp(),
         });
       } else {
-        await updateDoc(doc(db, 'users', uid, 'words', word.id), {
-          ...payload,
-          updatedAt: serverTimestamp(),
-        });
+        try {
+          await updateDoc(doc(db, 'users', uid, 'words', word.id), {
+            ...payload,
+            updatedAt: serverTimestamp(),
+          });
+        } catch (updateErr) {
+          const code = (updateErr as { code?: string })?.code || '';
+          if (code === 'not-found') {
+            await setDoc(doc(db, 'users', uid, 'words', word.id), {
+              ...payload,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            throw updateErr;
+          }
+        }
       }
     } catch (error) {
       handleFirestoreError(
@@ -393,12 +441,11 @@ export async function saveWord(
       );
     }
   } else {
-    const raw = localStorage.getItem(LOCAL_KEYS.words);
-    const list: VocabWord[] = raw ? JSON.parse(raw) : [];
+    const list = safeReadJson<VocabWord[]>(LOCAL_KEYS.words, []);
     const idx = list.findIndex((w) => w.id === word.id);
     if (idx >= 0) list[idx] = word;
     else list.unshift(word);
-    localStorage.setItem(LOCAL_KEYS.words, JSON.stringify(list));
+    safeWriteJson(LOCAL_KEYS.words, list);
   }
 }
 
@@ -409,17 +456,17 @@ export async function deleteWord(
 ): Promise<void> {
   if (mode === 'firebase') {
     const wordPath = `users/${uid}/words/${wordId}`;
+    assertMatchingAuthUid(uid, wordPath, OperationType.DELETE);
     try {
       await deleteDoc(doc(db, 'users', uid, 'words', wordId));
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, wordPath);
     }
   } else {
-    const raw = localStorage.getItem(LOCAL_KEYS.words);
-    const list: VocabWord[] = raw ? JSON.parse(raw) : [];
-    localStorage.setItem(
+    const list = safeReadJson<VocabWord[]>(LOCAL_KEYS.words, []);
+    safeWriteJson(
       LOCAL_KEYS.words,
-      JSON.stringify(list.filter((w) => w.id !== wordId))
+      list.filter((w) => w.id !== wordId)
     );
   }
 }
@@ -439,6 +486,7 @@ export async function saveSession(
 
   if (mode === 'firebase') {
     const sessionPath = `users/${uid}/sessions/${session.id}`;
+    assertMatchingAuthUid(uid, sessionPath, OperationType.CREATE);
     try {
       const sanitizedFeedback = session.feedbackSummary
         ? {
@@ -491,8 +539,7 @@ export async function saveSession(
       handleFirestoreError(error, OperationType.CREATE, sessionPath);
     }
   } else {
-    const raw = localStorage.getItem(LOCAL_KEYS.sessions);
-    const list: StudySession[] = raw ? JSON.parse(raw) : [];
+    const list = safeReadJson<StudySession[]>(LOCAL_KEYS.sessions, []);
     list.unshift({
       ...session,
       score: safeScore,
@@ -500,6 +547,6 @@ export async function saveSession(
       wordsPracticed: safeWords,
       missionsCompleted: safeMissions,
     });
-    localStorage.setItem(LOCAL_KEYS.sessions, JSON.stringify(list.slice(0, 60)));
+    safeWriteJson(LOCAL_KEYS.sessions, list.slice(0, 60));
   }
 }

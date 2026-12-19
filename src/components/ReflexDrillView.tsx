@@ -338,8 +338,23 @@ export const ReflexDrillView: React.FC<ReflexDrillViewProps> = ({
 
   if (words.length < 2) {
     return (
-      <div className="surface-card border border-slate-200/70 p-8 text-center text-slate-600">
-        Add at least 2 words in Vocab Bank to start the Reflex Drill.
+      <div className="surface-card border border-slate-200/70 p-8 text-center text-slate-600 space-y-4">
+        <p>Add at least 2 words in Vocab Bank to start the Reflex Drill.</p>
+        {isDailyStage && onCompleteSession && (
+          <button
+            type="button"
+            onClick={() =>
+              onCompleteSession({
+                score: 100,
+                avgResponseTimeMs: 0,
+                wordIds: words.map((w) => w.id),
+              })
+            }
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition"
+          >
+            Continue to AI Roleplay <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        )}
       </div>
     );
   }

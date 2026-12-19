@@ -51,7 +51,12 @@ async function withRetry<T>(fn: () => Promise<T>, maxAttempts = 3): Promise<T> {
     } catch (err: unknown) {
       lastError = err;
       const status = (err as { status?: number })?.status;
-      const isRetryable = !status || status >= 500 || status === 429;
+      const message = err instanceof Error ? err.message : '';
+      const isParseError =
+        err instanceof SyntaxError ||
+        message.includes('Invalid JSON') ||
+        message.includes('Empty JSON');
+      const isRetryable = isParseError || !status || status >= 500 || status === 429;
       if (!isRetryable || attempt === maxAttempts) break;
       await new Promise((resolve) => setTimeout(resolve, 400 * Math.pow(2, attempt - 1)));
     }
@@ -59,12 +64,28 @@ async function withRetry<T>(fn: () => Promise<T>, maxAttempts = 3): Promise<T> {
   throw lastError;
 }
 
-function extractJsonText(raw?: string): string {
+function parseGeminiJsonObject<T extends object>(raw?: string): Partial<T> {
   const trimmed = (raw || '').trim();
-  if (!trimmed) return '{}';
-  // Strip markdown code fences if the model ever wraps JSON
-  const fenceMatch = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
-  return fenceMatch ? fenceMatch[1].trim() : trimmed;
+  if (!trimmed) {
+    throw new Error('Empty JSON response from Gemini.');
+  }
+
+  const fenceMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
+  let candidate = fenceMatch ? fenceMatch[1].trim() : trimmed;
+
+  if (!candidate.startsWith('{')) {
+    const firstBrace = candidate.indexOf('{');
+    const lastBrace = candidate.lastIndexOf('}');
+    if (firstBrace >= 0 && lastBrace > firstBrace) {
+      candidate = candidate.slice(firstBrace, lastBrace + 1);
+    }
+  }
+
+  const parsed = JSON.parse(candidate) as unknown;
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Invalid JSON object from Gemini.');
+  }
+  return parsed as Partial<T>;
 }
 
 /**
@@ -77,8 +98,8 @@ export async function autoFillVocabWithAI(term: string): Promise<AutoFillResult>
   }
 
   const ai = getAiClient();
-  const interaction = await withRetry(() =>
-    ai.interactions.create({
+  const parsed = await withRetry(async () => {
+    const interaction = await ai.interactions.create({
       model: MODEL_NAME,
       input: `You are an expert English coach for Vietnamese learners preparing for IELTS.
 Generate practical learning data for the English word/chunk: "${rawTerm}".
@@ -104,10 +125,10 @@ Return:
           required: ['collocation', 'meaningVi', 'exampleEn', 'memoryTip', 'topic'],
         },
       },
-    })
-  );
+    });
+    return parseGeminiJsonObject<AutoFillResult>(interaction.output_text);
+  });
 
-  const parsed = JSON.parse(extractJsonText(interaction.output_text)) as Partial<AutoFillResult>;
   const topic = parsed.topic && VALID_TOPICS.has(parsed.topic) ? parsed.topic : 'Daily';
 
   return {
@@ -177,8 +198,8 @@ STRICT RULES:
 4. "isSessionComplete": true if turn >= ${maxTurns}, or if all target words (including earlier turns + this turn) are completed and turn >= 3.`;
 
   const ai = getAiClient();
-  const interaction = await withRetry(() =>
-    ai.interactions.create({
+  const parsed = await withRetry(async () => {
+    const interaction = await ai.interactions.create({
       model: MODEL_NAME,
       input: prompt,
       store: false,
@@ -210,15 +231,14 @@ STRICT RULES:
           required: ['reply', 'usedTargetWords', 'corrections', 'isSessionComplete'],
         },
       },
-    })
-  );
-
-  const parsed = JSON.parse(extractJsonText(interaction.output_text)) as {
-    reply?: string;
-    usedTargetWords?: string[];
-    corrections?: Array<{ original: string; natural: string; reasonVi: string }>;
-    isSessionComplete?: boolean;
-  };
+    });
+    return parseGeminiJsonObject<{
+      reply?: string;
+      usedTargetWords?: string[];
+      corrections?: Array<{ original: string; natural: string; reasonVi: string }>;
+      isSessionComplete?: boolean;
+    }>(interaction.output_text);
+  });
 
   const validTargetSet = new Set(targetTerms.map((t) => t.toLowerCase()));
   const usedTargetWords = Array.isArray(parsed.usedTargetWords)
@@ -309,8 +329,8 @@ Return strict JSON:
    - "lexicalNote": 1-2 concise sentences in Vietnamese + English keywords evaluating Lexical Resource & collocation usage (max 240 chars)`;
 
   const ai = getAiClient();
-  const interaction = await withRetry(() =>
-    ai.interactions.create({
+  const parsed = await withRetry(async () => {
+    const interaction = await ai.interactions.create({
       model: MODEL_NAME,
       input: prompt,
       store: false,
@@ -349,10 +369,9 @@ Return strict JSON:
           required: ['usedWords', 'corrections', 'ieltsFeedback'],
         },
       },
-    })
-  );
-
-  const parsed = JSON.parse(extractJsonText(interaction.output_text)) as Partial<LiveSessionFeedbackResult>;
+    });
+    return parseGeminiJsonObject<LiveSessionFeedbackResult>(interaction.output_text);
+  });
 
   const validTargetByLower = new Map(targetTerms.map((t) => [t.toLowerCase(), t]));
   const mergedUsed = new Set<string>();

@@ -232,7 +232,7 @@ export const VocabBankView: React.FC<VocabBankViewProps> = ({
       ) : (
         <div className="grid sm:grid-cols-2 gap-4">
           {filteredWords.map((word) => {
-            const meta = STATUS_META[word.status];
+            const meta = STATUS_META[word.status] || STATUS_META.new;
             return (
               <article
                 key={word.id}

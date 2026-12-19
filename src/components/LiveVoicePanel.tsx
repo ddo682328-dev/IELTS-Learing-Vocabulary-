@@ -231,6 +231,12 @@ Acknowledge naturally in 1 short sentence and continue right from where you left
     const selectedVoice = overrideVoice || voiceName;
     const preservedTranscript = preserveHistory ? [...transcriptRef.current] : [];
 
+    if (clientRef.current) {
+      intentionalDisconnectRef.current = true;
+      clientRef.current.disconnect();
+      clientRef.current = null;
+    }
+
     intentionalDisconnectRef.current = false;
     setErrorMsg(null);
     setIsMuted(false);
@@ -258,6 +264,7 @@ Acknowledge naturally in 1 short sentence and continue right from where you left
           : undefined,
       targetWords,
       onStateChange: (next) => {
+        if (clientRef.current !== client) return;
         if (prevStateRef.current === 'speaking' && next === 'listening') {
           nudgeSentForTurnRef.current = false;
         }
@@ -265,20 +272,25 @@ Acknowledge naturally in 1 short sentence and continue right from where you left
         setConnState(next);
       },
       onAudioLevel: (lvl) => {
+        if (clientRef.current !== client) return;
         setAudioLevel(lvl);
       },
       onTranscriptUpdate: (entries) => {
+        if (clientRef.current !== client) return;
         transcriptRef.current = entries;
         setTranscript(entries);
       },
       onUserSpeechActivity: () => {
+        if (clientRef.current !== client) return;
         nudgeSentForTurnRef.current = false;
         scheduleSilenceTimer();
       },
       onUserSpeechLatency: (latencyMs) => {
+        if (clientRef.current !== client) return;
         responseTimesRef.current.push(latencyMs);
       },
       onMissionWordUsed: (evt) => {
+        if (clientRef.current !== client) return;
         detectedEventsRef.current = [...detectedEventsRef.current, evt];
 
         if (evt.isNatural) {
@@ -302,9 +314,11 @@ Acknowledge naturally in 1 short sentence and continue right from where you left
         }
       },
       onError: (msg) => {
+        if (clientRef.current !== client) return;
         setErrorMsg(msg);
       },
       onClose: (reason) => {
+        if (clientRef.current !== client) return;
         setAudioLevel(0);
         if (!intentionalDisconnectRef.current && reason) {
           setErrorMsg(`Live session closed: ${reason}`);
