@@ -26,6 +26,9 @@ function resolveGeminiApiKey(): string {
   return '';
 }
 
+let cachedAi: GoogleGenAI | null = null;
+let cachedApiKey = '';
+
 function getAiClient(): GoogleGenAI {
   const apiKey = resolveGeminiApiKey();
   if (!apiKey) {
@@ -33,7 +36,11 @@ function getAiClient(): GoogleGenAI {
       'Gemini API key is not configured. Set VITE_GEMINI_API_KEY in your environment variables (e.g., Vercel Project Settings) or GEMINI_API_KEY in AI Studio Secrets.'
     );
   }
-  return new GoogleGenAI({ apiKey });
+  if (!cachedAi || cachedApiKey !== apiKey) {
+    cachedAi = new GoogleGenAI({ apiKey });
+    cachedApiKey = apiKey;
+  }
+  return cachedAi;
 }
 
 async function withRetry<T>(fn: () => Promise<T>, maxAttempts = 3): Promise<T> {
@@ -236,5 +243,156 @@ STRICT RULES:
     usedTargetWords,
     corrections,
     isSessionComplete: Boolean(parsed.isSessionComplete) || turnCount >= maxTurns,
+  };
+}
+
+export interface LiveSessionFeedbackResult {
+  usedWords: string[];
+  corrections: Array<{ original: string; natural: string; reasonVi: string }>;
+  ieltsFeedback: {
+    bandEstimate: string;
+    fluencyNote: string;
+    lexicalNote: string;
+  };
+}
+
+/**
+ * Post-session standard Gemini call analyzing the full Live Voice transcript
+ * to generate "Better way to say it" comparisons and IELTS Fluency & Lexical feedback.
+ */
+export async function generateLiveSessionFeedback(params: {
+  sessionTitle: string;
+  mode: 'roleplay' | 'reflex';
+  transcript: Array<{ sender: 'ai' | 'user'; text: string }>;
+  targetTerms: string[];
+  detectedUsedTerms: string[];
+}): Promise<LiveSessionFeedbackResult> {
+  const { sessionTitle, mode, transcript, targetTerms, detectedUsedTerms } = params;
+
+  const userLines = transcript.filter((t) => t.sender === 'user' && t.text.trim().length > 0);
+  if (userLines.length === 0) {
+    return {
+      usedWords: detectedUsedTerms,
+      corrections: [],
+      ieltsFeedback: {
+        bandEstimate: 'N/A',
+        fluencyNote: 'Chưa có câu nói tiếng Anh nào được ghi nhận trong phiên này. Hãy thử nói ít nhất 2-3 lượt để nhận đánh giá IELTS.',
+        lexicalNote: 'Hãy thử lồng ghép các cụm từ mục tiêu vào câu trả lời tự nhiên của bạn.',
+      },
+    };
+  }
+
+  const formattedTranscript = transcript
+    .slice(-30)
+    .map((m) => `${m.sender === 'ai' ? 'Coach/Partner' : 'Learner'}: ${m.text.slice(0, 400)}`)
+    .join('\n');
+
+  const prompt = `You are a certified IELTS Speaking Examiner and English coach for Vietnamese learners.
+Analyze this completed live voice ${mode === 'reflex' ? 'Speaking Reflex Drill' : 'Roleplay'} transcript for "${sessionTitle}".
+
+Transcript:
+${formattedTranscript}
+
+Target vocabulary chunks/idioms: ${JSON.stringify(targetTerms)}
+Target chunks already marked used live: ${JSON.stringify(detectedUsedTerms)}
+
+Return strict JSON:
+1. "usedWords": Exact strings from ${JSON.stringify(targetTerms)} that the learner used naturally and accurately anywhere in the transcript (include valid verb tense/inflection matches and keep already marked natural ones).
+2. "corrections": Up to 3 highest-impact "Better way to say it" comparisons from the learner's utterances. Each has:
+   - "original": the learner's actual phrase/sentence (max 200 chars)
+   - "natural": a more natural, native Band 7.5+ spoken phrasing (max 200 chars)
+   - "reasonVi": concise, encouraging explanation in Vietnamese (max 240 chars)
+   Return [] only if every single utterance was already natural Band 8+ English.
+3. "ieltsFeedback":
+   - "bandEstimate": realistic IELTS Speaking band range string like "Band 6.0 - 6.5" or "Band 7.0" (max 24 chars)
+   - "fluencyNote": 1-2 concise sentences in Vietnamese + English keywords evaluating Fluency & Coherence (max 240 chars)
+   - "lexicalNote": 1-2 concise sentences in Vietnamese + English keywords evaluating Lexical Resource & collocation usage (max 240 chars)`;
+
+  const ai = getAiClient();
+  const interaction = await withRetry(() =>
+    ai.interactions.create({
+      model: MODEL_NAME,
+      input: prompt,
+      store: false,
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: {
+          type: 'object',
+          properties: {
+            usedWords: {
+              type: 'array',
+              items: { type: 'string' },
+            },
+            corrections: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  original: { type: 'string' },
+                  natural: { type: 'string' },
+                  reasonVi: { type: 'string' },
+                },
+                required: ['original', 'natural', 'reasonVi'],
+              },
+            },
+            ieltsFeedback: {
+              type: 'object',
+              properties: {
+                bandEstimate: { type: 'string' },
+                fluencyNote: { type: 'string' },
+                lexicalNote: { type: 'string' },
+              },
+              required: ['bandEstimate', 'fluencyNote', 'lexicalNote'],
+            },
+          },
+          required: ['usedWords', 'corrections', 'ieltsFeedback'],
+        },
+      },
+    })
+  );
+
+  const parsed = JSON.parse(extractJsonText(interaction.output_text)) as Partial<LiveSessionFeedbackResult>;
+
+  const validTargetByLower = new Map(targetTerms.map((t) => [t.toLowerCase(), t]));
+  const mergedUsed = new Set<string>();
+  for (const t of detectedUsedTerms) {
+    const canonical = validTargetByLower.get(t.toLowerCase());
+    if (canonical) mergedUsed.add(canonical);
+  }
+  if (Array.isArray(parsed.usedWords)) {
+    for (const t of parsed.usedWords) {
+      if (typeof t === 'string') {
+        const canonical = validTargetByLower.get(t.toLowerCase());
+        if (canonical) mergedUsed.add(canonical);
+      }
+    }
+  }
+
+  const corrections = Array.isArray(parsed.corrections)
+    ? parsed.corrections
+        .filter((c) => c && typeof c.original === 'string' && typeof c.natural === 'string')
+        .slice(0, 3)
+        .map((c) => ({
+          original: c.original.slice(0, 250),
+          natural: c.natural.slice(0, 250),
+          reasonVi: String(c.reasonVi || '').slice(0, 300),
+        }))
+    : [];
+
+  return {
+    usedWords: Array.from(mergedUsed),
+    corrections,
+    ieltsFeedback: {
+      bandEstimate: String(parsed.ieltsFeedback?.bandEstimate || 'Band 6.5').slice(0, 40),
+      fluencyNote: String(
+        parsed.ieltsFeedback?.fluencyNote ||
+          'Tốc độ phản xạ tự nhiên, tiếp tục duy trì mạch nói liền mạch không ngập ngừng.'
+      ).slice(0, 300),
+      lexicalNote: String(
+        parsed.ieltsFeedback?.lexicalNote ||
+          'Sử dụng cụm từ theo ngữ cảnh khá tốt; hãy mở rộng thêm collocations học thuật.'
+      ).slice(0, 300),
+    },
   };
 }

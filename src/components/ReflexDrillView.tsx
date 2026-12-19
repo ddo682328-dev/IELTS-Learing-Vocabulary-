@@ -1,8 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { motion } from 'framer-motion';
 import {
   Zap,
-  Mic,
-  MicOff,
   Keyboard,
   ListChecks,
   Volume2,
@@ -11,20 +10,34 @@ import {
   RotateCcw,
   ArrowRight,
   Timer,
+  Radio,
+  Target,
+  Award,
+  MessageCircle,
+  AlertCircle,
 } from 'lucide-react';
-import { VocabWord } from '../types';
-import { applyReflexResult, scoreReflexAnswer } from '../utils/srs';
-import { playSoundEffect, speakText, useSpeechRecognition } from '../utils/speech';
+import { FeedbackSummary, IeltsSpeakingFeedback, RoleplayCorrection, VocabWord } from '../types';
+import { applyReflexResult, applyRoleplayUsage, scoreReflexAnswer } from '../utils/srs';
+import { playSoundEffect, speakText } from '../utils/speech';
+import { generateLiveSessionFeedback } from '../services/gemini';
+import { LiveVoicePanel, LiveSessionEndPayload } from './LiveVoicePanel';
+import { MissionWordUsedEvent } from '../lib/geminiLive';
 
 interface ReflexDrillViewProps {
   words: VocabWord[];
   targetWords?: VocabWord[];
   isDailyStage?: boolean;
   onWordUpdated: (word: VocabWord) => Promise<void>;
-  onCompleteSession?: (result: { score: number; avgResponseTimeMs: number; wordIds: string[] }) => void;
+  onCompleteSession?: (result: {
+    score: number;
+    avgResponseTimeMs: number;
+    wordIds: string[];
+    missionsCompletedIds?: string[];
+    feedbackSummary?: FeedbackSummary;
+  }) => void;
 }
 
-type DrillMode = 'choice' | 'input';
+type DrillMode = 'live' | 'choice' | 'input';
 type PromptKind = 'meaning' | 'blank' | 'intent';
 
 interface DrillQuestion {
@@ -88,7 +101,7 @@ export const ReflexDrillView: React.FC<ReflexDrillViewProps> = ({
     [targetWords, words]
   );
 
-  const [mode, setMode] = useState<DrillMode>('choice');
+  const [mode, setMode] = useState<DrillMode>(isDailyStage ? 'choice' : 'live');
   const [started, setStarted] = useState(isDailyStage);
   const [questions, setQuestions] = useState<DrillQuestion[]>(() =>
     buildQuestions(sourcePool, words, 5)
@@ -106,11 +119,21 @@ export const ReflexDrillView: React.FC<ReflexDrillViewProps> = ({
   const [responseTimes, setResponseTimes] = useState<number[]>([]);
   const [finished, setFinished] = useState(false);
 
+  // Live Voice Reflex state
+  const [liveCompletedTerms, setLiveCompletedTerms] = useState<string[]>([]);
+  const [liveCorrections, setLiveCorrections] = useState<RoleplayCorrection[]>([]);
+  const [liveIeltsFeedback, setLiveIeltsFeedback] = useState<IeltsSpeakingFeedback | null>(null);
+  const [liveGeneratingFeedback, setLiveGeneratingFeedback] = useState(false);
+  const [liveError, setLiveError] = useState<string | null>(null);
+
   const startTimeRef = useRef<number>(Date.now());
   const feedbackRef = useRef(feedback);
   feedbackRef.current = feedback;
+  const liveCompletedRef = useRef<string[]>([]);
+  liveCompletedRef.current = liveCompletedTerms;
 
   const currentQ = questions[qIndex];
+  const liveDrillWords = useMemo(() => questions.map((q) => q.word), [questions]);
 
   const handleEvaluate = useCallback(
     async (userText: string, timedOut = false) => {
@@ -148,13 +171,8 @@ export const ReflexDrillView: React.FC<ReflexDrillViewProps> = ({
     [currentQ, onWordUpdated]
   );
 
-  const { isListening, isSupported, toggleListening } = useSpeechRecognition((transcript) => {
-    setTypedAnswer(transcript);
-    handleEvaluate(transcript, false);
-  });
-
   useEffect(() => {
-    if (!started || finished || feedback || !currentQ) return;
+    if (!started || finished || feedback || !currentQ || mode === 'live') return;
 
     startTimeRef.current = Date.now();
     setRemainingMs(TIME_LIMIT_MS);
@@ -170,7 +188,109 @@ export const ReflexDrillView: React.FC<ReflexDrillViewProps> = ({
     }, 50);
 
     return () => window.clearInterval(interval);
-  }, [started, finished, feedback, qIndex, currentQ, handleEvaluate]);
+  }, [started, finished, feedback, qIndex, currentQ, handleEvaluate, mode]);
+
+  const handleLiveReflexWordDetected = (event: MissionWordUsedEvent) => {
+    const matched = liveDrillWords.find(
+      (w) =>
+        w.term.toLowerCase() === event.word.toLowerCase() ||
+        event.word.toLowerCase().includes(w.term.toLowerCase()) ||
+        w.term.toLowerCase().includes(event.word.toLowerCase())
+    );
+    const canonical = matched ? matched.term : event.word;
+    setLiveCompletedTerms((prev) => {
+      if (prev.some((t) => t.toLowerCase() === canonical.toLowerCase())) return prev;
+      return [...prev, canonical];
+    });
+  };
+
+  const handleEndLiveReflex = async (payload: LiveSessionEndPayload) => {
+    setLiveGeneratingFeedback(true);
+    setLiveError(null);
+
+    const detectedTerms = Array.from(
+      new Set([...liveCompletedRef.current, ...payload.detectedEvents.map((e) => e.word)])
+    );
+
+    const avgLatency =
+      payload.responseTimesMs.length > 0
+        ? Math.round(
+            payload.responseTimesMs.reduce((a, b) => a + b, 0) / payload.responseTimesMs.length
+          )
+        : 2800;
+
+    let finalUsed = detectedTerms;
+    let finalCorrections: RoleplayCorrection[] = [];
+    let finalIelts: IeltsSpeakingFeedback | null = null;
+
+    try {
+      const analysis = await generateLiveSessionFeedback({
+        sessionTitle: 'Live Voice Reflex Drill',
+        mode: 'reflex',
+        transcript: payload.transcript.map((t) => ({ sender: t.sender, text: t.text })),
+        targetTerms: liveDrillWords.map((w) => w.term),
+        detectedUsedTerms: detectedTerms,
+      });
+      finalUsed = analysis.usedWords;
+      finalCorrections = analysis.corrections;
+      finalIelts = analysis.ieltsFeedback;
+    } catch (err) {
+      setLiveError(
+        err instanceof Error
+          ? err.message
+          : 'Could not generate post-session IELTS feedback, saving your reflex results.'
+      );
+    }
+
+    const usedLower = new Set(finalUsed.map((t) => t.toLowerCase()));
+    const completedIds: string[] = [];
+
+    for (const word of liveDrillWords) {
+      const latest = words.find((w) => w.id === word.id) || word;
+      const wasUsed = usedLower.has(latest.term.toLowerCase());
+      let updated = applyReflexResult(latest, wasUsed, wasUsed ? avgLatency : TIME_LIMIT_MS);
+      if (wasUsed) {
+        updated = applyRoleplayUsage(updated);
+        completedIds.push(latest.id);
+      }
+      await onWordUpdated(updated);
+    }
+
+    const hitRatio = liveDrillWords.length > 0 ? completedIds.length / liveDrillWords.length : 0;
+    const speedBonus = avgLatency <= 3000 ? 20 : 10;
+    const finalScore = Math.min(100, Math.round(hitRatio * 80 + (completedIds.length > 0 ? speedBonus : 0)));
+
+    const missedWords = liveDrillWords
+      .filter((w) => !usedLower.has(w.term.toLowerCase()))
+      .map((w) => w.term);
+
+    const summary: FeedbackSummary = {
+      scenarioTitle: 'Live Voice Reflex Drill',
+      scenarioTopic: 'Daily',
+      usedWords: finalUsed,
+      missedWords,
+      corrections: finalCorrections.slice(0, 3),
+      ...(finalIelts ? { ieltsFeedback: finalIelts } : {}),
+    };
+
+    setLiveCompletedTerms(finalUsed);
+    setLiveCorrections(finalCorrections);
+    setLiveIeltsFeedback(finalIelts);
+    setScores([finalScore]);
+    setResponseTimes(payload.responseTimesMs.length > 0 ? payload.responseTimesMs : [avgLatency]);
+    setLiveGeneratingFeedback(false);
+    setFinished(true);
+
+    if (onCompleteSession) {
+      onCompleteSession({
+        score: finalScore,
+        avgResponseTimeMs: avgLatency,
+        wordIds: liveDrillWords.map((w) => w.id),
+        missionsCompletedIds: completedIds,
+        feedbackSummary: summary,
+      });
+    }
+  };
 
   const handleNext = () => {
     setFeedback(null);
@@ -195,13 +315,19 @@ export const ReflexDrillView: React.FC<ReflexDrillViewProps> = ({
     }
   };
 
-  const restartDrill = () => {
+  const restartDrill = (nextMode?: DrillMode) => {
+    if (nextMode) setMode(nextMode);
     setQuestions(buildQuestions(sourcePool, words, 5));
     setQIndex(0);
     setScores([]);
     setResponseTimes([]);
     setFeedback(null);
     setTypedAnswer('');
+    setLiveCompletedTerms([]);
+    setLiveCorrections([]);
+    setLiveIeltsFeedback(null);
+    setLiveError(null);
+    setLiveGeneratingFeedback(false);
     setFinished(false);
     setStarted(true);
   };
@@ -241,7 +367,22 @@ export const ReflexDrillView: React.FC<ReflexDrillViewProps> = ({
             </div>
           </div>
 
-          <div className="grid sm:grid-cols-2 gap-3">
+          <div className="grid sm:grid-cols-3 gap-3">
+            <button
+              onClick={() => setMode('live')}
+              className={`p-4 rounded-xl text-left transition border ${
+                mode === 'live'
+                  ? 'bg-indigo-50/90 border-indigo-400'
+                  : 'bg-slate-50 border-slate-200/70 hover:bg-slate-100'
+              }`}
+            >
+              <Radio className="w-5 h-5 text-indigo-600 mb-2" />
+              <div className="font-bold text-sm text-slate-900">Live Voice Reflex</div>
+              <div className="text-xs text-slate-600 mt-0.5">
+                Real-time Gemini Live audio drill (captions off by default).
+              </div>
+            </button>
+
             <button
               onClick={() => setMode('choice')}
               className={`p-4 rounded-xl text-left transition border ${
@@ -266,18 +407,20 @@ export const ReflexDrillView: React.FC<ReflexDrillViewProps> = ({
               }`}
             >
               <Keyboard className="w-5 h-5 text-indigo-600 mb-2" />
-              <div className="font-bold text-sm text-slate-900">Type or Speak</div>
+              <div className="font-bold text-sm text-slate-900">Type Recall</div>
               <div className="text-xs text-slate-600 mt-0.5">
-                Active recall via keyboard or microphone.
+                Active keyboard recall against the 5s clock.
               </div>
             </button>
           </div>
 
           <button
-            onClick={restartDrill}
+            onClick={() => restartDrill()}
             className="w-full py-3.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm shadow-sm transition"
           >
-            Start 5-Question Reflex Drill
+            {mode === 'live'
+              ? 'Launch Live Voice Reflex Session'
+              : 'Start 5-Question Reflex Drill'}
           </button>
         </div>
       </div>
@@ -289,26 +432,190 @@ export const ReflexDrillView: React.FC<ReflexDrillViewProps> = ({
     const fastHits = scores.filter((s) => s === 100).length;
 
     return (
-      <div className="surface-card border border-slate-200/70 p-8 text-center space-y-5 animate-fade-up">
-        <div className="w-14 h-14 rounded-2xl bg-sky-50 text-sky-600 flex items-center justify-center mx-auto">
-          <Zap className="w-7 h-7" />
+      <div className="surface-card border border-slate-200/70 p-6 sm:p-8 space-y-6 animate-fade-up">
+        <div className="text-center space-y-3">
+          <div className="w-14 h-14 rounded-2xl bg-sky-50 text-sky-600 flex items-center justify-center mx-auto">
+            <Zap className="w-7 h-7" />
+          </div>
+          <div>
+            <h2 className="text-2xl font-extrabold text-slate-900">
+              {mode === 'live' ? 'Live Voice Reflex Complete' : 'Drill Complete'}
+            </h2>
+            <p className="text-sm text-slate-600 mt-1">
+              {mode === 'live'
+                ? `You used ${liveCompletedTerms.length}/${liveDrillWords.length} target chunks naturally in live speech.`
+                : `You hit ${fastHits} Fast Reflex answers (≤ 3.0s).`}
+            </p>
+          </div>
+          <div className="text-4xl font-black text-indigo-600 font-mono tabular-nums">
+            {avg} / 100 pts
+          </div>
         </div>
-        <div>
-          <h2 className="text-2xl font-extrabold text-slate-900">Drill Complete</h2>
-          <p className="text-sm text-slate-600 mt-1">
-            You hit <strong className="font-mono">{fastHits}</strong> Fast Reflex answers (&le;
-            3.0s).
-          </p>
+
+        {liveError && (
+          <div className="p-3.5 rounded-2xl bg-rose-50 text-rose-800 text-xs flex items-start gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+            <span>{liveError}</span>
+          </div>
+        )}
+
+        {liveIeltsFeedback && (
+          <div className="p-4 rounded-2xl bg-gradient-to-br from-indigo-50/90 to-sky-50/70 space-y-3">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-2 text-xs font-bold text-indigo-900">
+                <Award className="w-4 h-4 text-indigo-600" />
+                <span>Estimated IELTS Speaking Feedback</span>
+              </div>
+              <span className="px-3 py-1 rounded-full bg-indigo-600 text-white text-xs font-extrabold font-mono">
+                {liveIeltsFeedback.bandEstimate}
+              </span>
+            </div>
+            <div className="grid sm:grid-cols-2 gap-3 text-xs">
+              <div className="p-3 rounded-xl bg-white/85 space-y-1">
+                <div className="font-bold text-slate-700">Fluency &amp; Coherence</div>
+                <p className="text-slate-600 leading-relaxed">{liveIeltsFeedback.fluencyNote}</p>
+              </div>
+              <div className="p-3 rounded-xl bg-white/85 space-y-1">
+                <div className="font-bold text-slate-700">Lexical Resource</div>
+                <p className="text-slate-600 leading-relaxed">{liveIeltsFeedback.lexicalNote}</p>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {mode === 'live' && (
+          <div className="space-y-2.5">
+            <h4 className="text-xs font-bold text-indigo-700 flex items-center gap-1.5">
+              <MessageCircle className="w-3.5 h-3.5" /> Better Way to Say It
+            </h4>
+            {liveCorrections.length === 0 ? (
+              <div className="p-4 rounded-xl bg-indigo-50/60 text-xs text-indigo-900 font-medium">
+                Your phrasing sounded natural throughout the live reflex drill!
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {liveCorrections.slice(0, 3).map((c, i) => (
+                  <div key={i} className="p-4 rounded-xl bg-slate-50 space-y-2">
+                    <div className="grid sm:grid-cols-2 gap-2.5 text-xs">
+                      <div className="p-3 rounded-lg bg-rose-50 text-rose-900">
+                        <div className="text-[11px] font-bold text-rose-700 mb-0.5">You said</div>
+                        &ldquo;{c.original}&rdquo;
+                      </div>
+                      <div className="p-3 rounded-lg bg-emerald-50 text-emerald-950">
+                        <div className="text-[11px] font-bold text-emerald-700 mb-0.5">
+                          More Natural Native Phrasing
+                        </div>
+                        <span className="font-semibold">&ldquo;{c.natural}&rdquo;</span>
+                      </div>
+                    </div>
+                    <p className="text-xs text-slate-600">{c.reasonVi}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="text-center">
+          <button
+            onClick={() => restartDrill()}
+            className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-indigo-600 text-white font-semibold text-sm hover:bg-indigo-700 transition"
+          >
+            <RotateCcw className="w-4 h-4" /> Practice Another Round
+          </button>
         </div>
-        <div className="text-4xl font-black text-indigo-600 font-mono tabular-nums">
-          {avg} / 100 pts
+      </div>
+    );
+  }
+
+  // Live Voice Reflex Active Panel
+  if (mode === 'live') {
+    return (
+      <div className="space-y-4 animate-fade-up">
+        <div className="surface-card p-4 sm:p-5 space-y-3">
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <div>
+              <p className="text-xs font-semibold text-indigo-600">
+                Live Voice Reflex · Pure Listening Mode
+              </p>
+              <h2 className="font-extrabold text-slate-900 text-base sm:text-lg mt-0.5">
+                Respond Aloud with Target Chunks
+              </h2>
+            </div>
+
+            <div className="inline-flex p-1 rounded-xl bg-slate-100 text-xs font-semibold">
+              <button
+                type="button"
+                onClick={() => setMode('live')}
+                className="px-3 py-1 rounded-lg bg-white text-indigo-700 shadow-xs whitespace-nowrap"
+              >
+                Live Voice
+              </button>
+              <button
+                type="button"
+                onClick={() => restartDrill('choice')}
+                className="px-3 py-1 rounded-lg text-slate-600 hover:text-slate-900 whitespace-nowrap"
+              >
+                5s Quiz
+              </button>
+            </div>
+          </div>
+
+          {/* Target Chunks Tracker */}
+          <div className="flex flex-wrap items-center gap-2 pt-2.5 border-t border-slate-100">
+            <span className="text-xs font-semibold text-slate-500 flex items-center gap-1 mr-1">
+              <Target className="w-3.5 h-3.5 text-indigo-600" />
+              Targets ({liveCompletedTerms.length}/{liveDrillWords.length}):
+            </span>
+            {liveDrillWords.map((w) => {
+              const done = liveCompletedTerms.some(
+                (t) => t.toLowerCase() === w.term.toLowerCase()
+              );
+              return (
+                <motion.div
+                  key={w.id}
+                  animate={done ? { scale: [1, 1.08, 1] } : {}}
+                  transition={{ duration: 0.35 }}
+                  title={w.meaningVi}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-semibold transition-colors ${
+                    done ? 'bg-emerald-50 text-emerald-800' : 'bg-slate-100 text-slate-700'
+                  }`}
+                >
+                  {done ? (
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                  ) : (
+                    <span className="text-[10px] font-mono opacity-60">○</span>
+                  )}
+                  <span>{w.term}</span>
+                  <span className="font-normal opacity-75 hidden sm:inline">({w.meaningVi})</span>
+                </motion.div>
+              );
+            })}
+          </div>
         </div>
-        <button
-          onClick={restartDrill}
-          className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-indigo-600 text-white font-semibold text-sm hover:bg-indigo-700 transition"
-        >
-          <RotateCcw className="w-4 h-4" /> Practice Another Round
-        </button>
+
+        <LiveVoicePanel
+          mode="reflex"
+          partnerLabel="IELTS Reflex Coach"
+          targetWords={liveDrillWords.map((w) => w.term)}
+          defaultCaptionsOn={false}
+          isGeneratingFeedback={liveGeneratingFeedback}
+          systemInstruction={`You are an energetic, warm IELTS Speaking Reflex Coach running a rapid-fire spoken vocabulary drill for a Vietnamese learner.
+
+Target chunks to drill one by one:
+${liveDrillWords
+  .map((w, i) => `${i + 1}. "${w.term}" (Collocation: "${w.collocation}", Meaning: "${w.meaningVi}")`)
+  .join('\n')}
+
+COACHING & VOICE RULES:
+1. Keep EVERY turn ultra-short (1 to 2 spoken sentences) at a clear, natural speaking pace.
+2. For each target chunk, give a quick real-life or IELTS Speaking cue (in natural English, optionally hinting the idea) so the learner immediately speaks a complete sentence using that target chunk.
+3. Do NOT interrupt or lecture about grammar mid-drill. Stay encouraging, keep fast momentum, and move smoothly to the next unused target chunk once they respond.
+4. TOOL CALLING: Immediately call the non-blocking tool mark_target_word_used({ word: exact target chunk, userSentence: what the learner spoke, isNatural: true or false }) whenever the learner naturally uses any of the target chunks above.`}
+          openingPrompt={`Greet the learner in 1 quick energetic sentence and immediately give the first spoken situational cue to prompt "${liveDrillWords[0]?.term || 'the first chunk'}" without saying the answer directly.`}
+          onMissionWordDetected={handleLiveReflexWordDetected}
+          onEndSession={handleEndLiveReflex}
+        />
       </div>
     );
   }
@@ -327,6 +634,14 @@ export const ReflexDrillView: React.FC<ReflexDrillViewProps> = ({
         </span>
 
         <div className="inline-flex p-1 rounded-xl bg-slate-100 text-xs font-semibold">
+          {!isDailyStage && (
+            <button
+              onClick={() => setMode('live')}
+              className="px-3 py-1 rounded-lg transition whitespace-nowrap text-indigo-600 hover:text-indigo-800"
+            >
+              Live Voice
+            </button>
+          )}
           <button
             onClick={() => setMode('choice')}
             className={`px-3 py-1 rounded-lg transition whitespace-nowrap ${
@@ -341,7 +656,7 @@ export const ReflexDrillView: React.FC<ReflexDrillViewProps> = ({
               mode === 'input' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
             }`}
           >
-            Type / Mic
+            Type
           </button>
         </div>
 
@@ -414,25 +729,9 @@ export const ReflexDrillView: React.FC<ReflexDrillViewProps> = ({
               disabled={Boolean(feedback)}
               value={typedAnswer}
               onChange={(e) => setTypedAnswer(e.target.value)}
-              placeholder="Type or speak the English chunk..."
+              placeholder="Type the English chunk fast..."
               className="flex-1 px-4 py-3 rounded-xl bg-slate-50 border border-slate-200 text-sm sm:text-base font-semibold text-slate-800"
             />
-            {isSupported && (
-              <button
-                type="button"
-                disabled={Boolean(feedback)}
-                onClick={toggleListening}
-                className={`px-4 rounded-xl transition flex items-center justify-center ${
-                  isListening
-                    ? 'bg-rose-600 text-white'
-                    : 'bg-indigo-50 text-indigo-700 hover:bg-indigo-100'
-                }`}
-                title="Speak answer"
-                aria-label="Speak answer"
-              >
-                {isListening ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
-              </button>
-            )}
             <button
               type="submit"
               disabled={Boolean(feedback) || !typedAnswer.trim()}

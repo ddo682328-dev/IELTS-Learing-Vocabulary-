@@ -127,16 +127,26 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidIeltsFeedback(f) {
+      return f is map
+        && f.keys().hasAll(['bandEstimate', 'fluencyNote', 'lexicalNote'])
+        && f.keys().hasOnly(['bandEstimate', 'fluencyNote', 'lexicalNote'])
+        && f.bandEstimate is string && f.bandEstimate.size() <= 40
+        && f.fluencyNote is string && f.fluencyNote.size() <= 300
+        && f.lexicalNote is string && f.lexicalNote.size() <= 300;
+    }
+
     function isValidFeedbackSummary(fb) {
       return fb is map
         && fb.keys().hasAll(['scenarioTitle', 'usedWords', 'missedWords', 'corrections'])
-        && fb.keys().hasOnly(['scenarioTitle', 'scenarioTopic', 'usedWords', 'missedWords', 'corrections'])
+        && fb.keys().hasOnly(['scenarioTitle', 'scenarioTopic', 'usedWords', 'missedWords', 'corrections', 'ieltsFeedback'])
         && fb.scenarioTitle is string && fb.scenarioTitle.size() <= 120
         && (!('scenarioTopic' in fb) || (fb.scenarioTopic is string && fb.scenarioTopic.size() <= 40))
         && isValidBoundedStringList(fb.usedWords, 10)
         && isValidBoundedStringList(fb.missedWords, 10)
         && fb.corrections is list && fb.corrections.size() <= 5
-        && (fb.corrections.size() == 0 || isValidCorrection(fb.corrections[0]));
+        && (fb.corrections.size() == 0 || isValidCorrection(fb.corrections[0]))
+        && (!('ieltsFeedback' in fb) || isValidIeltsFeedback(fb.ieltsFeedback));
     }
 
     function isValidStudySession(data) {

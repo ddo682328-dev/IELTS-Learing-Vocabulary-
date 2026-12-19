@@ -2,8 +2,6 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   Send,
-  Mic,
-  MicOff,
   Volume2,
   CheckCircle2,
   Target,
@@ -23,9 +21,13 @@ import {
   Plane,
   Scale,
   Stethoscope,
+  Radio,
+  Keyboard,
+  Award,
 } from 'lucide-react';
 import {
   FeedbackSummary,
+  IeltsSpeakingFeedback,
   RoleplayCorrection,
   RoleplayMessage,
   RoleplayScenario,
@@ -34,9 +36,11 @@ import {
   VocabWord,
 } from '../types';
 import { ROLEPLAY_SCENARIOS } from '../data/seedWords';
-import { evaluateRoleplayTurn } from '../services/gemini';
+import { evaluateRoleplayTurn, generateLiveSessionFeedback } from '../services/gemini';
 import { applyRoleplayUsage, isWordDue } from '../utils/srs';
-import { playSoundEffect, speakText, useSpeechRecognition } from '../utils/speech';
+import { playSoundEffect, speakText } from '../utils/speech';
+import { LiveVoicePanel, LiveSessionEndPayload } from './LiveVoicePanel';
+import { MissionWordUsedEvent } from '../lib/geminiLive';
 
 interface RoleplayViewProps {
   words: VocabWord[];
@@ -102,18 +106,23 @@ export const RoleplayView: React.FC<RoleplayViewProps> = ({
       : null
   );
   const [activeMissions, setActiveMissions] = useState<ActiveMissionItem[]>([]);
+  const [interactionMode, setInteractionMode] = useState<'live' | 'text'>('live');
   const [messages, setMessages] = useState<RoleplayMessage[]>([]);
   const [input, setInput] = useState('');
   const [isThinking, setIsThinking] = useState(false);
+  const [isGeneratingFeedback, setIsGeneratingFeedback] = useState(false);
   const [apiError, setApiError] = useState<string | null>(null);
   const [completedTerms, setCompletedTerms] = useState<string[]>([]);
   const [corrections, setCorrections] = useState<RoleplayCorrection[]>([]);
+  const [ieltsFeedback, setIeltsFeedback] = useState<IeltsSpeakingFeedback | null>(null);
   const [userTurns, setUserTurns] = useState(0);
   const [isFinished, setIsFinished] = useState(false);
   const [finalizedMissions, setFinalizedMissions] = useState(false);
   const [savedTerms, setSavedTerms] = useState<string[]>([]);
 
   const chatEndRef = useRef<HTMLDivElement>(null);
+  const completedTermsRef = useRef<string[]>([]);
+  completedTermsRef.current = completedTerms;
 
   const dueWords = useMemo(() => {
     const due = words.filter((w) => isWordDue(w));
@@ -172,10 +181,6 @@ export const RoleplayView: React.FC<RoleplayViewProps> = ({
     });
   };
 
-  const { isListening, isSupported, toggleListening } = useSpeechRecognition((transcript) => {
-    setInput((prev) => (prev ? `${prev} ${transcript}` : transcript));
-  });
-
   const startScenario = (selected: RoleplayScenario) => {
     const missions = computeMissionsForScenario(selected);
     setScenario(selected);
@@ -189,12 +194,16 @@ export const RoleplayView: React.FC<RoleplayViewProps> = ({
     setMessages([opening]);
     setCompletedTerms([]);
     setCorrections([]);
+    setIeltsFeedback(null);
     setUserTurns(0);
     setApiError(null);
     setIsFinished(false);
+    setIsGeneratingFeedback(false);
     setFinalizedMissions(false);
     setSavedTerms([]);
-    speakText(selected.openingLine);
+    if (interactionMode === 'text') {
+      speakText(selected.openingLine);
+    }
   };
 
   useEffect(() => {
@@ -216,7 +225,8 @@ export const RoleplayView: React.FC<RoleplayViewProps> = ({
   const finalizeRoleplay = async (
     finalCompletedTerms: string[],
     finalCorrections: RoleplayCorrection[],
-    activeScenario: RoleplayScenario
+    activeScenario: RoleplayScenario,
+    finalIeltsFeedback?: IeltsSpeakingFeedback | null
   ) => {
     if (finalizedMissions) return;
     setFinalizedMissions(true);
@@ -254,6 +264,7 @@ export const RoleplayView: React.FC<RoleplayViewProps> = ({
       usedWords,
       missedWords,
       corrections: finalCorrections.slice(0, 3),
+      ...(finalIeltsFeedback ? { ieltsFeedback: finalIeltsFeedback } : {}),
     };
 
     if (onCompleteSession) {
@@ -263,6 +274,65 @@ export const RoleplayView: React.FC<RoleplayViewProps> = ({
         missionsCompletedIds: completedWordIds,
         feedbackSummary,
       });
+    }
+  };
+
+  const handleLiveMissionDetected = (event: MissionWordUsedEvent) => {
+    const matched = activeMissions.find(
+      (m) =>
+        m.term.toLowerCase() === event.word.toLowerCase() ||
+        event.word.toLowerCase().includes(m.term.toLowerCase()) ||
+        m.term.toLowerCase().includes(event.word.toLowerCase())
+    );
+    const canonicalTerm = matched ? matched.term : event.word;
+    setCompletedTerms((prev) => {
+      if (prev.some((t) => t.toLowerCase() === canonicalTerm.toLowerCase())) {
+        return prev;
+      }
+      return [...prev, canonicalTerm];
+    });
+  };
+
+  const handleEndLiveRoleplay = async (payload: LiveSessionEndPayload) => {
+    if (!scenario) return;
+    setIsGeneratingFeedback(true);
+    setApiError(null);
+
+    const detectedTerms = Array.from(
+      new Set([
+        ...completedTermsRef.current,
+        ...payload.detectedEvents.map((e) => e.word),
+      ])
+    );
+
+    try {
+      const feedback = await generateLiveSessionFeedback({
+        sessionTitle: scenario.title,
+        mode: 'roleplay',
+        transcript: payload.transcript.map((t) => ({ sender: t.sender, text: t.text })),
+        targetTerms: activeMissions.map((m) => m.term),
+        detectedUsedTerms: detectedTerms,
+      });
+
+      setCompletedTerms(feedback.usedWords);
+      setCorrections(feedback.corrections);
+      setIeltsFeedback(feedback.ieltsFeedback);
+      setUserTurns(payload.transcript.filter((t) => t.sender === 'user').length);
+      await finalizeRoleplay(
+        feedback.usedWords,
+        feedback.corrections,
+        scenario,
+        feedback.ieltsFeedback
+      );
+    } catch (err) {
+      setApiError(
+        err instanceof Error
+          ? err.message
+          : 'Could not generate post-session IELTS feedback, saving your completed missions.'
+      );
+      await finalizeRoleplay(detectedTerms, [], scenario, null);
+    } finally {
+      setIsGeneratingFeedback(false);
     }
   };
 
@@ -577,14 +647,45 @@ export const RoleplayView: React.FC<RoleplayViewProps> = ({
             </div>
           </div>
 
-          {!isDailyStage && (
-            <button
-              onClick={() => setScenario(null)}
-              className="text-xs font-semibold text-slate-600 hover:text-indigo-700 px-3 py-1.5 rounded-xl hover:bg-slate-100 transition whitespace-nowrap shrink-0"
-            >
-              All Scenarios
-            </button>
-          )}
+          <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
+            {!isFinished && (
+              <div className="inline-flex p-1 rounded-xl bg-slate-100 text-xs font-semibold">
+                <button
+                  type="button"
+                  onClick={() => setInteractionMode('live')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg transition whitespace-nowrap ${
+                    interactionMode === 'live'
+                      ? 'bg-white text-indigo-700 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Radio className="w-3.5 h-3.5" />
+                  Live Voice
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setInteractionMode('text')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg transition whitespace-nowrap ${
+                    interactionMode === 'text'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Keyboard className="w-3.5 h-3.5" />
+                  Text Chat
+                </button>
+              </div>
+            )}
+
+            {!isDailyStage && (
+              <button
+                onClick={() => setScenario(null)}
+                className="text-xs font-semibold text-slate-600 hover:text-indigo-700 px-3 py-1.5 rounded-xl hover:bg-slate-100 transition whitespace-nowrap shrink-0"
+              >
+                All Scenarios
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Real-time Mission Tracker */}
@@ -622,108 +723,119 @@ export const RoleplayView: React.FC<RoleplayViewProps> = ({
         </div>
       </div>
 
-      {/* Chat Thread */}
-      <div className="surface-card p-4 sm:p-5 h-[360px] overflow-y-auto space-y-3.5">
-        {messages.map((msg) => {
-          const isAi = msg.sender === 'ai';
-          return (
-            <motion.div
-              key={msg.id}
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.22 }}
-              className={`flex ${isAi ? 'justify-start' : 'justify-end'}`}
-            >
-              <div
-                className={`max-w-[85%] rounded-2xl px-4 py-3 text-sm leading-relaxed ${
-                  isAi
-                    ? 'bg-slate-100/90 text-slate-800 rounded-tl-sm'
-                    : 'bg-indigo-600 text-white rounded-tr-sm shadow-sm'
-                }`}
-              >
-                <div className="flex items-start gap-2">
-                  <p className="flex-1">{msg.text}</p>
-                  {isAi && (
-                    <button
-                      onClick={() => speakText(msg.text)}
-                      className="p-1 rounded-lg text-slate-500 hover:text-indigo-700 shrink-0"
-                      title="Replay voice"
-                      aria-label="Replay AI voice"
-                    >
-                      <Volume2 className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
-                {msg.matchedTerms && msg.matchedTerms.length > 0 && (
-                  <div className="mt-2 pt-1.5 border-t border-white/20 flex flex-wrap gap-2">
-                    {msg.matchedTerms.map((term) => (
-                      <span
-                        key={term}
-                        className="inline-flex items-center gap-1 text-emerald-100 text-xs font-semibold"
-                      >
-                        <CheckCircle2 className="w-3.5 h-3.5" /> Used &ldquo;{term}&rdquo;
-                      </span>
-                    ))}
+      {/* Live Voice Mode OR Text Chat Mode */}
+      {!isFinished && interactionMode === 'live' ? (
+        <LiveVoicePanel
+          key={`live-roleplay-${scenario.id}`}
+          mode="roleplay"
+          partnerLabel={scenario.roleAi}
+          targetWords={activeMissions.map((m) => m.term)}
+          defaultCaptionsOn={true}
+          isGeneratingFeedback={isGeneratingFeedback}
+          systemInstruction={`You are playing the role of "${scenario.roleAi}" in a realistic IELTS & everyday English voice roleplay: "${scenario.title}".
+Setting: ${scenario.setting}.
+The learner is playing "${scenario.roleUser}". Goal: ${scenario.goal}.
+
+Active target vocabulary chunks/idioms the learner wants to use naturally:
+${activeMissions.map((m) => `- "${m.term}" (${m.meaningVi})`).join('\n')}
+
+COACHING & VOICE RULES:
+1. Keep every spoken reply SHORT (1 to 2 natural sentences) at a clear, natural speaking pace.
+2. Stay 100% in character as ${scenario.roleAi}. NEVER interrupt, NEVER correct grammar, and NEVER mention target words or missions during the conversation.
+3. Ask natural follow-up questions that gently create openings for the learner to use their target chunks.
+4. TOOL CALLING: Whenever the learner naturally speaks ANY of the target chunks above (including normal verb inflections/tenses like "figured out" for "figure out"), immediately call the non-blocking tool mark_target_word_used with { word: exact target chunk, userSentence: what the learner said, isNatural: true or false }, while continuing the conversation smoothly.`}
+          openingPrompt={`Begin the roleplay in character right now by saying your short opening line (1-2 sentences): "${scenario.openingLine}"`}
+          onMissionWordDetected={handleLiveMissionDetected}
+          onEndSession={handleEndLiveRoleplay}
+        />
+      ) : !isFinished ? (
+        <>
+          {/* Chat Thread */}
+          <div className="surface-card p-4 sm:p-5 h-[360px] overflow-y-auto space-y-3.5">
+            {messages.map((msg) => {
+              const isAi = msg.sender === 'ai';
+              return (
+                <motion.div
+                  key={msg.id}
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.22 }}
+                  className={`flex ${isAi ? 'justify-start' : 'justify-end'}`}
+                >
+                  <div
+                    className={`max-w-[85%] rounded-2xl px-4 py-3 text-sm leading-relaxed ${
+                      isAi
+                        ? 'bg-slate-100/90 text-slate-800 rounded-tl-sm'
+                        : 'bg-indigo-600 text-white rounded-tr-sm shadow-sm'
+                    }`}
+                  >
+                    <div className="flex items-start gap-2">
+                      <p className="flex-1">{msg.text}</p>
+                      {isAi && (
+                        <button
+                          onClick={() => speakText(msg.text)}
+                          className="p-1 rounded-lg text-slate-500 hover:text-indigo-700 shrink-0"
+                          title="Replay voice"
+                          aria-label="Replay AI voice"
+                        >
+                          <Volume2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                    {msg.matchedTerms && msg.matchedTerms.length > 0 && (
+                      <div className="mt-2 pt-1.5 border-t border-white/20 flex flex-wrap gap-2">
+                        {msg.matchedTerms.map((term) => (
+                          <span
+                            key={term}
+                            className="inline-flex items-center gap-1 text-emerald-100 text-xs font-semibold"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" /> Used &ldquo;{term}&rdquo;
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
-                )}
+                </motion.div>
+              );
+            })}
+
+            {isThinking && (
+              <div className="flex justify-start">
+                <div className="bg-slate-100 text-slate-600 rounded-2xl rounded-tl-sm px-4 py-2.5 text-xs flex items-center gap-2">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-600" />
+                  {scenario.roleAi} is replying...
+                </div>
               </div>
-            </motion.div>
-          );
-        })}
-
-        {isThinking && (
-          <div className="flex justify-start">
-            <div className="bg-slate-100 text-slate-600 rounded-2xl rounded-tl-sm px-4 py-2.5 text-xs flex items-center gap-2">
-              <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-600" />
-              {scenario.roleAi} is replying...
-            </div>
+            )}
+            <div ref={chatEndRef} />
           </div>
-        )}
-        <div ref={chatEndRef} />
-      </div>
 
-      {apiError && (
-        <div className="p-3.5 rounded-2xl bg-rose-50 text-rose-800 text-xs flex items-start gap-2">
-          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
-          <span>{apiError}</span>
-        </div>
-      )}
-
-      {/* Input Bar OR Summary Card */}
-      {!isFinished ? (
-        <form onSubmit={handleSend} className="surface-card p-2.5 flex items-center gap-2">
-          {isSupported && (
-            <button
-              type="button"
-              onClick={toggleListening}
-              className={`p-3 rounded-xl transition shrink-0 ${
-                isListening
-                  ? 'bg-rose-600 text-white'
-                  : 'bg-slate-100 text-slate-600 hover:bg-indigo-50 hover:text-indigo-700'
-              }`}
-              title="Voice input"
-              aria-label="Toggle voice input"
-            >
-              {isListening ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
-            </button>
+          {apiError && (
+            <div className="p-3.5 rounded-2xl bg-rose-50 text-rose-800 text-xs flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+              <span>{apiError}</span>
+            </div>
           )}
-          <input
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            maxLength={600}
-            placeholder={`Reply as ${scenario.roleUser}...`}
-            disabled={isThinking}
-            className="flex-1 bg-transparent px-2 py-2 text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none"
-          />
-          <button
-            type="submit"
-            disabled={!input.trim() || isThinking}
-            aria-label="Send message"
-            className="p-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white disabled:opacity-40 transition shrink-0"
-          >
-            <Send className="w-4 h-4" />
-          </button>
-        </form>
+
+          <form onSubmit={handleSend} className="surface-card p-2.5 flex items-center gap-2">
+            <input
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              maxLength={600}
+              placeholder={`Reply as ${scenario.roleUser}...`}
+              disabled={isThinking}
+              className="flex-1 bg-transparent px-3 py-2 text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={!input.trim() || isThinking}
+              aria-label="Send message"
+              className="p-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white disabled:opacity-40 transition shrink-0"
+            >
+              <Send className="w-4 h-4" />
+            </button>
+          </form>
+        </>
       ) : (
         <motion.div
           initial={{ opacity: 0, y: 12 }}
@@ -752,6 +864,30 @@ export const RoleplayView: React.FC<RoleplayViewProps> = ({
               </button>
             )}
           </div>
+
+          {ieltsFeedback && (
+            <div className="p-4 rounded-2xl bg-gradient-to-br from-indigo-50/90 to-sky-50/70 space-y-3">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2 text-xs font-bold text-indigo-900">
+                  <Award className="w-4 h-4 text-indigo-600" />
+                  <span>Estimated IELTS Speaking Feedback</span>
+                </div>
+                <span className="px-3 py-1 rounded-full bg-indigo-600 text-white text-xs font-extrabold font-mono">
+                  {ieltsFeedback.bandEstimate}
+                </span>
+              </div>
+              <div className="grid sm:grid-cols-2 gap-3 text-xs">
+                <div className="p-3 rounded-xl bg-white/85 space-y-1">
+                  <div className="font-bold text-slate-700">Fluency &amp; Coherence</div>
+                  <p className="text-slate-600 leading-relaxed">{ieltsFeedback.fluencyNote}</p>
+                </div>
+                <div className="p-3 rounded-xl bg-white/85 space-y-1">
+                  <div className="font-bold text-slate-700">Lexical Resource</div>
+                  <p className="text-slate-600 leading-relaxed">{ieltsFeedback.lexicalNote}</p>
+                </div>
+              </div>
+            </div>
+          )}
 
           <div className="grid sm:grid-cols-2 gap-3">
             <div className="p-4 rounded-xl bg-emerald-50/75">

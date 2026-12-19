@@ -51,12 +51,19 @@ export interface RoleplayCorrection {
   reasonVi: string;
 }
 
+export interface IeltsSpeakingFeedback {
+  bandEstimate: string;
+  fluencyNote: string;
+  lexicalNote: string;
+}
+
 export interface FeedbackSummary {
   scenarioTitle: string;
   scenarioTopic?: string;
   usedWords: string[];
   missedWords: string[];
   corrections: RoleplayCorrection[];
+  ieltsFeedback?: IeltsSpeakingFeedback;
 }
 
 export interface StudySession {

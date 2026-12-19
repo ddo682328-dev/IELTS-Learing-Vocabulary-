@@ -399,7 +399,8 @@ export default function App() {
                     score: res.score,
                     avgResponseTimeMs: res.avgResponseTimeMs,
                     wordsPracticed: res.wordIds,
-                    missionsCompleted: [],
+                    missionsCompleted: res.missionsCompletedIds || [],
+                    ...(res.feedbackSummary ? { feedbackSummary: res.feedbackSummary } : {}),
                   });
                 }}
               />

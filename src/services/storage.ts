@@ -457,6 +457,24 @@ export async function saveSession(
               natural: clampString(c.natural, 250),
               reasonVi: clampString(c.reasonVi, 300),
             })),
+            ...(session.feedbackSummary.ieltsFeedback
+              ? {
+                  ieltsFeedback: {
+                    bandEstimate: clampString(
+                      session.feedbackSummary.ieltsFeedback.bandEstimate,
+                      40
+                    ),
+                    fluencyNote: clampString(
+                      session.feedbackSummary.ieltsFeedback.fluencyNote,
+                      300
+                    ),
+                    lexicalNote: clampString(
+                      session.feedbackSummary.ieltsFeedback.lexicalNote,
+                      300
+                    ),
+                  },
+                }
+              : {}),
           }
         : undefined;
 
