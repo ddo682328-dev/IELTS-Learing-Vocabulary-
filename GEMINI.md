@@ -48,3 +48,12 @@
   - Đo độ trễ phản xạ từ lúc AI kết thúc phát âm thanh đến delta `inputTranscription` đầu tiên của người học (không tính độ trễ gọi tool của AI).
   - Ưu tiên `AudioWorkletNode` (kèm fallback `ScriptProcessorNode`) cho mic capture 16kHz và `AnalyserNode` trên output audio để sóng âm bám sát giọng nói thực tế.
   - Bảo toàn transcript và danh sách mission đã đạt khi người học đổi giọng đọc giữa phiên.
+
+---
+
+## 5. Trạng thái Hoàn tất & Auto-Push CI/CD
+- **Auto-push CI/CD đã kích hoạt**: Chủ sở hữu đã cấu hình GitHub Personal Access Token (`credential.helper store`). Sau mỗi lần hoàn thành nâng cấp hoặc sửa lỗi **và đã vượt qua kiểm thử bắt buộc** (`tsc --noEmit` + kiểm tra build + review), Lead Developer được phép chủ động `git commit` và `git push origin main` trực tiếp để Vercel tự động triển khai production (luôn bỏ qua `.env.local`, `node_modules/` và các file untracked ngoài phạm vi như `package-lock.json`).
+- **Mốc nâng cấp `gemini-4-live` đã hoàn tất & deploy production** (`3bab28f` trên `origin/main`):
+  - **AudioWorklet & Waveform đồng bộ**: Chuyển mic capture 16kHz sang `AudioWorkletNode` off-main-thread (có fallback `ScriptProcessorNode`), gắn `AnalyserNode` trên `outputCtx` để sóng âm đồng bộ tiếng nói thực, chặn rò rỉ micro/trạng thái sau mọi điểm `await`.
+  - **Chấm độ tự nhiên từ vựng & đo độ trễ phản xạ thực**: Siết chặt `args.isNatural === true` ở cả `LiveVoicePanel`, `RoleplayView`, `ReflexDrillView`; sửa debounce `speaking -> listening` (180ms) và đo độ trễ phản xạ từ lúc AI kết thúc nói đến delta `inputTranscription` đầu tiên của người học.
+  - **Micro-coaching & duy trì mạch học**: Bổ sung thanh điều khiển **Hint / Slower / Next Word**, auto-nudge sau 7s im lặng ở chế độ Reflex (tự lên lịch lại khi ngập ngừng), bảo toàn transcript/mission/thời gian khi đổi giọng giữa phiên, và banner **Finish & Review** khi đạt 100% từ mục tiêu.
