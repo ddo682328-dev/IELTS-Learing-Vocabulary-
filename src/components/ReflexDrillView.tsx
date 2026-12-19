@@ -191,6 +191,7 @@ export const ReflexDrillView: React.FC<ReflexDrillViewProps> = ({
   }, [started, finished, feedback, qIndex, currentQ, handleEvaluate, mode]);
 
   const handleLiveReflexWordDetected = (event: MissionWordUsedEvent) => {
+    if (!event.isNatural) return;
     const matched = liveDrillWords.find(
       (w) =>
         w.term.toLowerCase() === event.word.toLowerCase() ||
@@ -208,8 +209,11 @@ export const ReflexDrillView: React.FC<ReflexDrillViewProps> = ({
     setLiveGeneratingFeedback(true);
     setLiveError(null);
 
+    const naturalDetected = payload.detectedEvents
+      .filter((e) => e.isNatural)
+      .map((e) => e.word);
     const detectedTerms = Array.from(
-      new Set([...liveCompletedRef.current, ...payload.detectedEvents.map((e) => e.word)])
+      new Set([...liveCompletedRef.current, ...naturalDetected])
     );
 
     const avgLatency =
@@ -595,9 +599,21 @@ export const ReflexDrillView: React.FC<ReflexDrillViewProps> = ({
         </div>
 
         <LiveVoicePanel
+          key={`live-reflex-${liveDrillWords.map((w) => w.id).join('-')}`}
           mode="reflex"
           partnerLabel="IELTS Reflex Coach"
           targetWords={liveDrillWords.map((w) => w.term)}
+          completedWords={liveCompletedTerms}
+          remainingWords={liveDrillWords
+            .filter(
+              (w) => !liveCompletedTerms.some((t) => t.toLowerCase() === w.term.toLowerCase())
+            )
+            .map((w) => ({
+              term: w.term,
+              meaningVi: w.meaningVi,
+              collocation: w.collocation,
+            }))}
+          autoNudgeSeconds={7}
           defaultCaptionsOn={false}
           isGeneratingFeedback={liveGeneratingFeedback}
           systemInstruction={`You are an energetic, warm IELTS Speaking Reflex Coach running a rapid-fire spoken vocabulary drill for a Vietnamese learner.

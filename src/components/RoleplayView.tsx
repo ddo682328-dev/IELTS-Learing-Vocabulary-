@@ -278,6 +278,7 @@ export const RoleplayView: React.FC<RoleplayViewProps> = ({
   };
 
   const handleLiveMissionDetected = (event: MissionWordUsedEvent) => {
+    if (!event.isNatural) return;
     const matched = activeMissions.find(
       (m) =>
         m.term.toLowerCase() === event.word.toLowerCase() ||
@@ -298,11 +299,11 @@ export const RoleplayView: React.FC<RoleplayViewProps> = ({
     setIsGeneratingFeedback(true);
     setApiError(null);
 
+    const naturalDetected = payload.detectedEvents
+      .filter((e) => e.isNatural)
+      .map((e) => e.word);
     const detectedTerms = Array.from(
-      new Set([
-        ...completedTermsRef.current,
-        ...payload.detectedEvents.map((e) => e.word),
-      ])
+      new Set([...completedTermsRef.current, ...naturalDetected])
     );
 
     try {
@@ -730,6 +731,14 @@ export const RoleplayView: React.FC<RoleplayViewProps> = ({
           mode="roleplay"
           partnerLabel={scenario.roleAi}
           targetWords={activeMissions.map((m) => m.term)}
+          completedWords={completedTerms}
+          remainingWords={activeMissions
+            .filter((m) => !completedTerms.some((t) => t.toLowerCase() === m.term.toLowerCase()))
+            .map((m) => ({
+              term: m.term,
+              meaningVi: m.meaningVi,
+              collocation: m.linkedWord?.collocation,
+            }))}
           defaultCaptionsOn={true}
           isGeneratingFeedback={isGeneratingFeedback}
           systemInstruction={`You are playing the role of "${scenario.roleAi}" in a realistic IELTS & everyday English voice roleplay: "${scenario.title}".

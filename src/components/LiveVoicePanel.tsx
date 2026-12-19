@@ -10,8 +10,12 @@ import {
   Volume2,
   Loader2,
   AlertCircle,
+  AlertTriangle,
   CheckCircle2,
   Sparkles,
+  Lightbulb,
+  Gauge,
+  SkipForward,
 } from 'lucide-react';
 import {
   GeminiLiveClient,
@@ -29,12 +33,21 @@ export interface LiveSessionEndPayload {
   responseTimesMs: number[];
 }
 
+export interface RemainingTargetInfo {
+  term: string;
+  meaningVi?: string;
+  collocation?: string;
+}
+
 interface LiveVoicePanelProps {
   mode: 'roleplay' | 'reflex';
   partnerLabel: string;
   systemInstruction: string;
   openingPrompt: string;
   targetWords: string[];
+  completedWords?: string[];
+  remainingWords?: RemainingTargetInfo[];
+  autoNudgeSeconds?: number;
   defaultCaptionsOn: boolean;
   isGeneratingFeedback?: boolean;
   onMissionWordDetected: (event: MissionWordUsedEvent) => void;
@@ -50,6 +63,9 @@ export const LiveVoicePanel: React.FC<LiveVoicePanelProps> = ({
   systemInstruction,
   openingPrompt,
   targetWords,
+  completedWords = [],
+  remainingWords = [],
+  autoNudgeSeconds,
   defaultCaptionsOn,
   isGeneratingFeedback = false,
   onMissionWordDetected,
@@ -63,22 +79,102 @@ export const LiveVoicePanel: React.FC<LiveVoicePanelProps> = ({
   const [transcript, setTranscript] = useState<LiveTranscriptEntry[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [recentBadge, setRecentBadge] = useState<string | null>(null);
+  const [retryBadge, setRetryBadge] = useState<string | null>(null);
+  const [nudgeNotice, setNudgeNotice] = useState<string | null>(null);
   const [elapsedSec, setElapsedSec] = useState<number>(0);
 
   const clientRef = useRef<GeminiLiveClient | null>(null);
   const detectedEventsRef = useRef<MissionWordUsedEvent[]>([]);
   const responseTimesRef = useRef<number[]>([]);
-  const lastAiDoneAtRef = useRef<number>(0);
+  const transcriptRef = useRef<LiveTranscriptEntry[]>([]);
   const prevStateRef = useRef<LiveConnectionState>('idle');
   const captionsEndRef = useRef<HTMLDivElement>(null);
   const onMissionRef = useRef(onMissionWordDetected);
   onMissionRef.current = onMissionWordDetected;
+  const badgeTimerRef = useRef<number | null>(null);
+  const retryTimerRef = useRef<number | null>(null);
+  const nudgeNoticeTimerRef = useRef<number | null>(null);
+  const silenceTimerRef = useRef<number | null>(null);
+  const nudgeSentForTurnRef = useRef<boolean>(false);
+  const intentionalDisconnectRef = useRef<boolean>(false);
+
+  const effectiveAutoNudgeSec = autoNudgeSeconds ?? (mode === 'reflex' ? 7 : 0);
+  const completedCount = completedWords.length;
+  const allTargetsDone = targetWords.length > 0 && completedCount >= targetWords.length;
+  const remainingRef = useRef(remainingWords);
+  remainingRef.current = remainingWords;
+  const completedRef = useRef(completedWords);
+  completedRef.current = completedWords;
+  const connStateRef = useRef<LiveConnectionState>(connState);
+  connStateRef.current = connState;
+  const isMutedRef = useRef<boolean>(isMuted);
+  isMutedRef.current = isMuted;
+  const isGeneratingRef = useRef<boolean>(isGeneratingFeedback);
+  isGeneratingRef.current = isGeneratingFeedback;
+  const allTargetsDoneRef = useRef<boolean>(allTargetsDone);
+  allTargetsDoneRef.current = allTargetsDone;
 
   const isActive =
     connState === 'connecting' ||
     connState === 'listening' ||
     connState === 'thinking' ||
     connState === 'speaking';
+
+  const clearSilenceTimer = () => {
+    if (silenceTimerRef.current !== null) {
+      window.clearTimeout(silenceTimerRef.current);
+      silenceTimerRef.current = null;
+    }
+  };
+
+  const scheduleSilenceTimer = () => {
+    clearSilenceTimer();
+    if (
+      effectiveAutoNudgeSec <= 0 ||
+      connStateRef.current !== 'listening' ||
+      isMutedRef.current ||
+      isGeneratingRef.current ||
+      allTargetsDoneRef.current ||
+      nudgeSentForTurnRef.current
+    ) {
+      return;
+    }
+
+    silenceTimerRef.current = window.setTimeout(() => {
+      silenceTimerRef.current = null;
+      if (
+        nudgeSentForTurnRef.current ||
+        connStateRef.current !== 'listening' ||
+        isMutedRef.current ||
+        isGeneratingRef.current ||
+        allTargetsDoneRef.current
+      ) {
+        return;
+      }
+      const nextTarget = remainingRef.current[0];
+      if (!nextTarget || !clientRef.current) return;
+      const sent = clientRef.current.sendCoachingPrompt(
+        mode === 'reflex'
+          ? `[Coach system hint: the learner paused silently for ${effectiveAutoNudgeSec}s. Give one ultra-short encouraging hint or collocation clue (1 sentence) for "${nextTarget.term}"${nextTarget.meaningVi ? ` (${nextTarget.meaningVi})` : ''} without giving the full answer sentence.]`
+          : `[Coach system hint: the learner paused for ${effectiveAutoNudgeSec}s. Gently re-phrase your last line in 1 short sentence to keep the conversation moving naturally.]`
+      );
+      if (sent) {
+        nudgeSentForTurnRef.current = true;
+        showNudgeNotice('Coach sent a gentle hint');
+      }
+    }, effectiveAutoNudgeSec * 1000);
+  };
+
+  const showNudgeNotice = (text: string) => {
+    setNudgeNotice(text);
+    if (nudgeNoticeTimerRef.current !== null) {
+      window.clearTimeout(nudgeNoticeTimerRef.current);
+    }
+    nudgeNoticeTimerRef.current = window.setTimeout(() => {
+      setNudgeNotice(null);
+      nudgeNoticeTimerRef.current = null;
+    }, 2800);
+  };
 
   // Keep elapsed session timer
   useEffect(() => {
@@ -96,23 +192,57 @@ export const LiveVoicePanel: React.FC<LiveVoicePanelProps> = ({
     }
   }, [transcript, captionsOn]);
 
-  // Clean up Live WebSocket + microphone on unmount
+  // Auto-nudge after silence during Reflex Listening turns
+  useEffect(() => {
+    scheduleSilenceTimer();
+    return clearSilenceTimer;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connState, isMuted, isGeneratingFeedback, allTargetsDone, effectiveAutoNudgeSec, mode]);
+
+  // Clean up Live WebSocket + timers + microphone on unmount
   useEffect(() => {
     return () => {
+      intentionalDisconnectRef.current = true;
+      clearSilenceTimer();
+      if (badgeTimerRef.current !== null) window.clearTimeout(badgeTimerRef.current);
+      if (retryTimerRef.current !== null) window.clearTimeout(retryTimerRef.current);
+      if (nudgeNoticeTimerRef.current !== null) window.clearTimeout(nudgeNoticeTimerRef.current);
       clientRef.current?.disconnect();
       clientRef.current = null;
     };
   }, []);
 
-  const startLiveSession = async (overrideVoice?: LiveVoiceName) => {
+  const buildResumeContext = (entries: LiveTranscriptEntry[]): string => {
+    const recent = entries
+      .slice(-6)
+      .map((e) => `${e.sender === 'ai' ? partnerLabel : 'Learner'}: ${e.text.slice(0, 180)}`)
+      .join('\n');
+    const doneList = completedRef.current.length > 0 ? completedRef.current.join(', ') : 'none yet';
+    const leftList = remainingRef.current.map((w) => w.term).join(', ') || 'all completed';
+    return `[System note: The learner switched voice to continue the ongoing session seamlessly. Do NOT repeat your opening greeting.
+Recent transcript:
+${recent}
+Already used naturally: ${doneList}.
+Remaining targets: ${leftList}.
+Acknowledge naturally in 1 short sentence and continue right from where you left off.]`;
+  };
+
+  const startLiveSession = async (overrideVoice?: LiveVoiceName, preserveHistory = false) => {
     const selectedVoice = overrideVoice || voiceName;
+    const preservedTranscript = preserveHistory ? [...transcriptRef.current] : [];
+
+    intentionalDisconnectRef.current = false;
     setErrorMsg(null);
     setIsMuted(false);
-    setElapsedSec(0);
-    setTranscript([]);
-    detectedEventsRef.current = [];
-    responseTimesRef.current = [];
-    lastAiDoneAtRef.current = 0;
+    nudgeSentForTurnRef.current = false;
+
+    if (!preserveHistory) {
+      setElapsedSec(0);
+      setTranscript([]);
+      transcriptRef.current = [];
+      detectedEventsRef.current = [];
+      responseTimesRef.current = [];
+    }
 
     const client = new GeminiLiveClient();
     clientRef.current = client;
@@ -121,10 +251,15 @@ export const LiveVoicePanel: React.FC<LiveVoicePanelProps> = ({
       voiceName: selectedVoice,
       systemInstruction,
       openingPrompt,
+      initialTranscript: preserveHistory ? preservedTranscript : undefined,
+      resumeContext:
+        preserveHistory && preservedTranscript.length > 0
+          ? buildResumeContext(preservedTranscript)
+          : undefined,
       targetWords,
       onStateChange: (next) => {
         if (prevStateRef.current === 'speaking' && next === 'listening') {
-          lastAiDoneAtRef.current = Date.now();
+          nudgeSentForTurnRef.current = false;
         }
         prevStateRef.current = next;
         setConnState(next);
@@ -133,26 +268,47 @@ export const LiveVoicePanel: React.FC<LiveVoicePanelProps> = ({
         setAudioLevel(lvl);
       },
       onTranscriptUpdate: (entries) => {
+        transcriptRef.current = entries;
         setTranscript(entries);
       },
+      onUserSpeechActivity: () => {
+        nudgeSentForTurnRef.current = false;
+        scheduleSilenceTimer();
+      },
+      onUserSpeechLatency: (latencyMs) => {
+        responseTimesRef.current.push(latencyMs);
+      },
       onMissionWordUsed: (evt) => {
-        if (lastAiDoneAtRef.current > 0) {
-          const latency = Math.min(12000, Math.max(400, Date.now() - lastAiDoneAtRef.current));
-          responseTimesRef.current.push(latency);
-        }
         detectedEventsRef.current = [...detectedEventsRef.current, evt];
-        playSoundEffect('mission');
-        setRecentBadge(evt.word);
-        window.setTimeout(() => {
-          setRecentBadge((cur) => (cur === evt.word ? null : cur));
-        }, 2800);
-        onMissionRef.current(evt);
+
+        if (evt.isNatural) {
+          playSoundEffect('mission');
+          setRetryBadge(null);
+          setRecentBadge(evt.word);
+          if (badgeTimerRef.current !== null) window.clearTimeout(badgeTimerRef.current);
+          badgeTimerRef.current = window.setTimeout(() => {
+            setRecentBadge((cur) => (cur === evt.word ? null : cur));
+            badgeTimerRef.current = null;
+          }, 2800);
+          onMissionRef.current(evt);
+        } else {
+          // Do not celebrate or mark complete when Gemini flags usage as unnatural
+          setRetryBadge(evt.word);
+          if (retryTimerRef.current !== null) window.clearTimeout(retryTimerRef.current);
+          retryTimerRef.current = window.setTimeout(() => {
+            setRetryBadge((cur) => (cur === evt.word ? null : cur));
+            retryTimerRef.current = null;
+          }, 3600);
+        }
       },
       onError: (msg) => {
         setErrorMsg(msg);
       },
-      onClose: () => {
+      onClose: (reason) => {
         setAudioLevel(0);
+        if (!intentionalDisconnectRef.current && reason) {
+          setErrorMsg(`Live session closed: ${reason}`);
+        }
       },
     });
   };
@@ -160,11 +316,58 @@ export const LiveVoicePanel: React.FC<LiveVoicePanelProps> = ({
   const handleToggleMute = () => {
     const nextMuted = !isMuted;
     setIsMuted(nextMuted);
+    if (nextMuted) clearSilenceTimer();
     clientRef.current?.setMuted(nextMuted);
   };
 
+  const handleCoachingAction = (action: 'hint' | 'slower' | 'skip') => {
+    if (!clientRef.current || !isActive || connState === 'connecting') return;
+    clearSilenceTimer();
+    nudgeSentForTurnRef.current = true;
+    const nextTarget = remainingRef.current[0];
+
+    if (action === 'hint') {
+      const targetClause = nextTarget
+        ? `for "${nextTarget.term}"${nextTarget.collocation ? ` (collocation idea: "${nextTarget.collocation}")` : ''}`
+        : 'to continue the conversation naturally';
+      if (
+        clientRef.current.sendCoachingPrompt(
+          `[Learner clicked Hint: Give ONE short, encouraging hint or phrase starter (1 sentence) ${targetClause} without giving away a full script.]`
+        )
+      ) {
+        showNudgeNotice(nextTarget ? `Hint requested for "${nextTarget.term}"` : 'Hint requested');
+      }
+      return;
+    }
+
+    if (action === 'slower') {
+      if (
+        clientRef.current.sendCoachingPrompt(
+          '[Learner clicked Slower: Repeat your previous question or line more slowly, clearly, and concisely in 1 short sentence.]'
+        )
+      ) {
+        showNudgeNotice('Asked coach to repeat more slowly');
+      }
+      return;
+    }
+
+    // skip / next unused word in reflex mode
+    const skipTarget = remainingRef.current[1] || remainingRef.current[0];
+    if (
+      clientRef.current.sendCoachingPrompt(
+        skipTarget
+          ? `[Learner clicked Next Word: Smoothly skip the previous cue and immediately give a quick real-life situational cue for "${skipTarget.term}" without saying the exact answer.]`
+          : '[Learner clicked Next Word: Move smoothly to wrap up the drill with one quick encouraging sentence.]'
+      )
+    ) {
+      showNudgeNotice(skipTarget ? `Moving to "${skipTarget.term}"` : 'Wrapping up drill');
+    }
+  };
+
   const handleEndSession = async () => {
-    const finalTranscript = clientRef.current?.getTranscript() || transcript;
+    intentionalDisconnectRef.current = true;
+    clearSilenceTimer();
+    const finalTranscript = clientRef.current?.getTranscript() || transcriptRef.current;
     clientRef.current?.disconnect();
     clientRef.current = null;
     setConnState('idle');
@@ -181,8 +384,12 @@ export const LiveVoicePanel: React.FC<LiveVoicePanelProps> = ({
   const handleVoiceChange = async (nextVoice: LiveVoiceName) => {
     setVoiceName(nextVoice);
     if (isActive) {
+      intentionalDisconnectRef.current = true;
+      clearSilenceTimer();
+      const snapshot = clientRef.current?.getTranscript() || transcriptRef.current;
+      transcriptRef.current = snapshot;
       clientRef.current?.disconnect();
-      await startLiveSession(nextVoice);
+      await startLiveSession(nextVoice, true);
     }
   };
 
@@ -364,10 +571,11 @@ export const LiveVoicePanel: React.FC<LiveVoicePanelProps> = ({
             })}
           </div>
 
-          {/* Live Mission Chime Pill */}
+          {/* Live Mission Chime / Retry Coaching / Nudge Pills */}
           <AnimatePresence>
             {recentBadge && (
               <motion.div
+                key={`ok-${recentBadge}`}
                 initial={{ opacity: 0, y: 8, scale: 0.94 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: -6, scale: 0.94 }}
@@ -377,7 +585,52 @@ export const LiveVoicePanel: React.FC<LiveVoicePanelProps> = ({
                 <span>Natural use detected: &ldquo;{recentBadge}&rdquo;</span>
               </motion.div>
             )}
+            {!recentBadge && retryBadge && (
+              <motion.div
+                key={`retry-${retryBadge}`}
+                initial={{ opacity: 0, y: 8, scale: 0.94 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -6, scale: 0.94 }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 text-xs font-bold shadow-sm"
+              >
+                <AlertTriangle className="w-3.5 h-3.5 text-amber-700" />
+                <span>Try using &ldquo;{retryBadge}&rdquo; more naturally in context</span>
+              </motion.div>
+            )}
+            {!recentBadge && !retryBadge && nudgeNotice && (
+              <motion.div
+                key={`nudge-${nudgeNotice}`}
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-50 text-indigo-700 text-xs font-semibold"
+              >
+                <Lightbulb className="w-3.5 h-3.5" />
+                <span>{nudgeNotice}</span>
+              </motion.div>
+            )}
           </AnimatePresence>
+
+          {/* 100% Targets Completed Banner */}
+          {isActive && allTargetsDone && !isGeneratingFeedback && (
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96 }}
+              animate={{ opacity: 1, scale: 1 }}
+              className="w-full max-w-md px-4 py-2.5 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-between gap-3 text-xs"
+            >
+              <span className="font-bold text-emerald-900 flex items-center gap-1.5">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                All {targetWords.length} targets completed!
+              </span>
+              <button
+                type="button"
+                onClick={handleEndSession}
+                className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold whitespace-nowrap transition"
+              >
+                Finish &amp; Review
+              </button>
+            </motion.div>
+          )}
 
           {/* Primary Action Controls */}
           {isGeneratingFeedback ? (
@@ -397,38 +650,72 @@ export const LiveVoicePanel: React.FC<LiveVoicePanelProps> = ({
               </span>
             </button>
           ) : (
-            <div className="flex items-center justify-center gap-3 flex-wrap">
-              <button
-                type="button"
-                onClick={handleToggleMute}
-                disabled={connState === 'connecting'}
-                className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition shadow-xs ${
-                  isMuted
-                    ? 'bg-amber-100 text-amber-900 hover:bg-amber-200'
-                    : 'bg-white text-slate-700 hover:bg-slate-100'
-                }`}
-              >
-                {isMuted ? (
-                  <>
-                    <MicOff className="w-4 h-4 text-amber-700" />
-                    <span>Resume Mic</span>
-                  </>
-                ) : (
-                  <>
-                    <Mic className="w-4 h-4 text-emerald-600" />
-                    <span>Mute / Pause</span>
-                  </>
-                )}
-              </button>
+            <div className="flex flex-col items-center gap-2.5 w-full">
+              <div className="flex items-center justify-center gap-2.5 flex-wrap">
+                <button
+                  type="button"
+                  onClick={handleToggleMute}
+                  disabled={connState === 'connecting'}
+                  className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition shadow-xs ${
+                    isMuted
+                      ? 'bg-amber-100 text-amber-900 hover:bg-amber-200'
+                      : 'bg-white text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  {isMuted ? (
+                    <>
+                      <MicOff className="w-4 h-4 text-amber-700" />
+                      <span>Resume Mic</span>
+                    </>
+                  ) : (
+                    <>
+                      <Mic className="w-4 h-4 text-emerald-600" />
+                      <span>Mute / Pause</span>
+                    </>
+                  )}
+                </button>
 
-              <button
-                type="button"
-                onClick={handleEndSession}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-sm transition active:scale-[0.98]"
-              >
-                <PhoneOff className="w-4 h-4" />
-                <span>End Session &amp; Review</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={handleEndSession}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-sm transition active:scale-[0.98]"
+                >
+                  <PhoneOff className="w-4 h-4" />
+                  <span>End Session &amp; Review</span>
+                </button>
+              </div>
+
+              {/* Micro-Coaching Scaffolding Controls */}
+              {connState !== 'connecting' && (
+                <div className="flex items-center justify-center gap-2 flex-wrap pt-1">
+                  <button
+                    type="button"
+                    onClick={() => handleCoachingAction('hint')}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/85 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 text-[11px] font-semibold shadow-xs transition"
+                  >
+                    <Lightbulb className="w-3.5 h-3.5 text-amber-500" />
+                    <span>Hint</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleCoachingAction('slower')}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/85 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 text-[11px] font-semibold shadow-xs transition"
+                  >
+                    <Gauge className="w-3.5 h-3.5 text-sky-500" />
+                    <span>Slower</span>
+                  </button>
+                  {mode === 'reflex' && remainingWords.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => handleCoachingAction('skip')}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/85 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 text-[11px] font-semibold shadow-xs transition"
+                    >
+                      <SkipForward className="w-3.5 h-3.5 text-indigo-500" />
+                      <span>Next Word</span>
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </div>
