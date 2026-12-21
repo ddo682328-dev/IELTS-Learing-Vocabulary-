@@ -6,7 +6,7 @@
 
 ## 1. Thông tin & Môi trường Dự án
 - **Repository**: `https://github.com/ddo682328-dev/IELTS-Learing-Vocabulary-`
-- **Production URL (Vercel)**: `https://ielts-learing-vocabulary.vercel.app`
+- **Production URL (Vercel)**: `https://ielts-learning-vocabulary.vercel.app`
 - **Stack**: React 19 + TypeScript + Vite 8 + Tailwind CSS v4 + Framer Motion + Firebase Auth/Firestore + `@google/genai` + VitePWA.
 - **Môi trường phát triển local**: Biến môi trường đặt tại `.env.local` (đã bị `.gitignore` bỏ qua, **tuyệt đối không commit hoặc in lộ API key**):
   - `VITE_GEMINI_API_KEY`: API key Gemini dùng trực tiếp phía trình duyệt.
