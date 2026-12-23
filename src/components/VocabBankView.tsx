@@ -10,6 +10,7 @@ import {
   Loader2,
   Lightbulb,
   AlertCircle,
+  RefreshCw,
 } from 'lucide-react';
 import { VocabWord, WordStatus } from '../types';
 import { STATUS_META } from '../utils/srs';
@@ -21,6 +22,7 @@ interface VocabBankViewProps {
   words: VocabWord[];
   onSaveWord: (word: VocabWord, isNew: boolean) => Promise<void>;
   onDeleteWord: (wordId: string) => Promise<void>;
+  onSyncIdvWords?: () => Promise<number>;
 }
 
 const EMPTY_FORM = {
@@ -36,6 +38,7 @@ export const VocabBankView: React.FC<VocabBankViewProps> = ({
   words,
   onSaveWord,
   onDeleteWord,
+  onSyncIdvWords,
 }) => {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | WordStatus>('all');
@@ -44,6 +47,7 @@ export const VocabBankView: React.FC<VocabBankViewProps> = ({
   const [editingWord, setEditingWord] = useState<VocabWord | null>(null);
   const [form, setForm] = useState(EMPTY_FORM);
   const [isAutoFilling, setIsAutoFilling] = useState(false);
+  const [isSyncingIdv, setIsSyncingIdv] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
 
   const availableTopics = useMemo(() => {
@@ -165,13 +169,33 @@ export const VocabBankView: React.FC<VocabBankViewProps> = ({
           </h1>
         </div>
 
-        <button
-          onClick={openAddModal}
-          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold shadow-sm transition self-start sm:self-auto whitespace-nowrap"
-        >
-          <Plus className="w-4 h-4" />
-          Add New Chunk
-        </button>
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          {onSyncIdvWords && (
+            <button
+              onClick={async () => {
+                if (isSyncingIdv) return;
+                setIsSyncingIdv(true);
+                try {
+                  await onSyncIdvWords();
+                } finally {
+                  setIsSyncingIdv(false);
+                }
+              }}
+              disabled={isSyncingIdv}
+              className="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-white border border-indigo-200 hover:bg-indigo-50 text-indigo-700 text-sm font-semibold shadow-sm transition whitespace-nowrap disabled:opacity-60"
+            >
+              <RefreshCw className={`w-4 h-4 ${isSyncingIdv ? 'animate-spin' : ''}`} />
+              {isSyncingIdv ? 'Đang đồng bộ...' : 'Đồng bộ IDV-L86'}
+            </button>
+          )}
+          <button
+            onClick={openAddModal}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold shadow-sm transition whitespace-nowrap"
+          >
+            <Plus className="w-4 h-4" />
+            Add New Chunk
+          </button>
+        </div>
       </div>
 
       {/* Search & Filters */}

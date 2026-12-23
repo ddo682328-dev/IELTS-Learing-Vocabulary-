@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { StudySession, TabId, ToastMessage, UserProfile, VocabWord } from './types';
 import {
+  batchImportWords,
   deleteWord,
   ensureCloudUserSeeded,
   isFirebaseConfigured,
@@ -15,6 +16,7 @@ import {
   subscribeCloudUserData,
   testFirestoreConnection,
 } from './services/storage';
+import { createIdvL86Words } from './data/idvL86Words';
 import { computeUpdatedStreak, getTodayDateString } from './utils/srs';
 import { Layout } from './components/Layout';
 import { TodayView } from './components/TodayView';
@@ -262,6 +264,53 @@ export default function App() {
     [profile, storageMode, pushToast]
   );
 
+  const handleSyncIdvWords = useCallback(
+    async (silent = false) => {
+      if (!profile) return 0;
+      const currentWords = wordsRef.current;
+      const existingIds = new Set(currentWords.map((w) => w.id));
+      const existingTerms = new Set(currentWords.map((w) => w.term.trim().toLowerCase()));
+      const candidates = createIdvL86Words().filter(
+        (w) => !existingIds.has(w.id) && !existingTerms.has(w.term.trim().toLowerCase())
+      );
+
+      if (candidates.length === 0) {
+        if (!silent) {
+          pushToast('info', 'Kho từ vựng đã có đủ toàn bộ từ của lớp IELTS Dương Vũ (IDV-L86).');
+        }
+        return 0;
+      }
+
+      try {
+        const added = await batchImportWords(profile.uid, candidates, storageMode);
+        if (storageMode === 'local' && added > 0) {
+          setWords((prev) => [...candidates, ...prev]);
+        }
+        pushToast('success', `Đã đồng bộ ${added} từ vựng từ lớp IELTS Dương Vũ (IDV-L86).`);
+        return added;
+      } catch {
+        if (!silent) {
+          pushToast('error', 'Không thể đồng bộ từ vựng IDV-L86 lúc này.');
+        }
+        return 0;
+      }
+    },
+    [profile, storageMode, pushToast]
+  );
+
+  const autoSyncedUidRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (loading || !profile) return;
+    const syncKey = `${storageMode}:${profile.uid}`;
+    if (autoSyncedUidRef.current === syncKey) return;
+    autoSyncedUidRef.current = syncKey;
+
+    const hasIdvWords = wordsRef.current.some((w) => w.topic === 'IDV-L86' || w.id.startsWith('idv-l86-'));
+    if (!hasIdvWords) {
+      void handleSyncIdvWords(true);
+    }
+  }, [loading, profile, storageMode, handleSyncIdvWords]);
+
   const handleUpdateDailyGoal = useCallback(
     async (goal: number) => {
       if (!profile) return;
@@ -419,6 +468,7 @@ export default function App() {
                 words={words}
                 onSaveWord={handleSaveWord}
                 onDeleteWord={handleDeleteWord}
+                onSyncIdvWords={() => handleSyncIdvWords(false)}
               />
             )}
 

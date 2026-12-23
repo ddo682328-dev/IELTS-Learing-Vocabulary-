@@ -257,4 +257,4 @@ export const ROLEPLAY_SCENARIOS: RoleplayScenario[] = [
   },
 ];
 
-export const TOPICS = ['Daily', 'Work', 'Social', 'Travel', 'Tech', 'General'];
+export const TOPICS = ['Daily', 'Work', 'Social', 'Travel', 'Tech', 'Education', 'Environment', 'General'];

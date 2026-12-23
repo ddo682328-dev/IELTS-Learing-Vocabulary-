@@ -279,7 +279,7 @@ export function subscribeCloudUserData(
   const wordsQuery = query(
     collection(db, 'users', uid, 'words'),
     orderBy('updatedAt', 'desc'),
-    limit(200)
+    limit(1000)
   );
   const unsubWords = onSnapshot(
     wordsQuery,
@@ -446,6 +446,49 @@ export async function saveWord(
     if (idx >= 0) list[idx] = word;
     else list.unshift(word);
     safeWriteJson(LOCAL_KEYS.words, list);
+  }
+}
+
+export async function batchImportWords(
+  uid: string,
+  newWords: VocabWord[],
+  mode: 'firebase' | 'local'
+): Promise<number> {
+  if (newWords.length === 0) return 0;
+
+  if (mode === 'firebase') {
+    const wordsPath = `users/${uid}/words`;
+    assertMatchingAuthUid(uid, wordsPath, OperationType.CREATE);
+    const CHUNK_SIZE = 400;
+    try {
+      for (let i = 0; i < newWords.length; i += CHUNK_SIZE) {
+        const chunk = newWords.slice(i, i + CHUNK_SIZE);
+        const batch = writeBatch(db);
+        for (const word of chunk) {
+          const wordRef = doc(db, 'users', uid, 'words', word.id);
+          batch.set(wordRef, {
+            ...sanitizeWordPayload(word),
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+        await batch.commit();
+      }
+      return newWords.length;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, wordsPath);
+    }
+  } else {
+    const existing = safeReadJson<VocabWord[]>(LOCAL_KEYS.words, []);
+    const seenIds = new Set(existing.map((w) => w.id));
+    const seenTerms = new Set(existing.map((w) => w.term.trim().toLowerCase()));
+    const toInsert = newWords.filter(
+      (w) => !seenIds.has(w.id) && !seenTerms.has(w.term.trim().toLowerCase())
+    );
+    if (toInsert.length > 0) {
+      safeWriteJson(LOCAL_KEYS.words, [...toInsert, ...existing]);
+    }
+    return toInsert.length;
   }
 }
 
