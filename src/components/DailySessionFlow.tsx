@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { X, CheckCircle2, Trophy, BookOpen, Zap, MessageCircle } from 'lucide-react';
 import { FeedbackSummary, StudySession, VocabWord } from '../types';
-import { isWordDue } from '../utils/srs';
+import { getLeechCount, isLeechWord, isWordDue } from '../utils/srs';
 import { SmartReviewStage } from './SmartReviewStage';
 import { ReflexDrillView } from './ReflexDrillView';
 import { RoleplayView } from './RoleplayView';
@@ -32,15 +32,30 @@ export const DailySessionFlow: React.FC<DailySessionFlowProps> = ({
 
   const reviewCards = useMemo(() => {
     const due = words.filter((w) => isWordDue(w));
-    const pool = due.length > 0 ? due : words;
+    const pool = [...(due.length > 0 ? due : words)];
+    pool.sort((a, b) => getLeechCount(b.id) - getLeechCount(a.id));
     return pool.slice(0, Math.min(Math.max(3, dailyGoal || 5), 10));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const missionCards = useMemo(() => {
-    const candidates = reviewCards.length >= 2 ? reviewCards : words;
+    const candidateMap = new Map<string, VocabWord>();
+    reviewCards.forEach((w) => candidateMap.set(w.id, w));
+    if (candidateMap.size < 3) {
+      words.forEach((w) => candidateMap.set(w.id, w));
+    } else {
+      words.filter((w) => isLeechWord(w.id)).forEach((w) => candidateMap.set(w.id, w));
+    }
+    const candidates = Array.from(candidateMap.values()).sort((a, b) => {
+      const leechDiff = getLeechCount(b.id) - getLeechCount(a.id);
+      if (leechDiff !== 0) return leechDiff;
+      const inReviewA = reviewCards.some((r) => r.id === a.id) ? 1 : 0;
+      const inReviewB = reviewCards.some((r) => r.id === b.id) ? 1 : 0;
+      return inReviewB - inReviewA;
+    });
     return candidates.slice(0, Math.min(3, candidates.length));
-  }, [reviewCards, words]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reviewCards, words, stage]);
 
   const handleStage1Complete = (ids: string[]) => {
     setReviewedIds(ids);

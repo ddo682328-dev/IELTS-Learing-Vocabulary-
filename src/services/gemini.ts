@@ -2,7 +2,16 @@ import { GoogleGenAI } from '@google/genai';
 import { RoleplayEvalResponse, RoleplayMessage, RoleplayScenario } from '../types';
 
 const MODEL_NAME = 'gemini-3.5-flash-lite';
-const VALID_TOPICS = new Set(['Daily', 'Work', 'Social', 'Travel', 'Tech', 'General']);
+const VALID_TOPICS = new Set([
+  'Daily',
+  'Work',
+  'Social',
+  'Travel',
+  'Tech',
+  'Education',
+  'Environment',
+  'General',
+]);
 
 export interface AutoFillResult {
   collocation: string;
@@ -10,6 +19,12 @@ export interface AutoFillResult {
   exampleEn: string;
   memoryTip: string;
   topic: string;
+}
+
+export interface PersonalSentenceResult {
+  naturalSentence: string;
+  feedbackVi: string;
+  usedTargetWord: boolean;
 }
 
 function resolveGeminiApiKey(): string {
@@ -108,7 +123,7 @@ Return:
 - meaningVi: concise natural Vietnamese meaning (max 150 chars)
 - exampleEn: 1 realistic everyday or IELTS spoken English sentence using the chunk (max 200 chars)
 - memoryTip: a short vivid Vietnamese memory tip (max 200 chars)
-- topic: one of Daily, Work, Social, Travel, Tech, General`,
+- topic: one of Daily, Work, Social, Travel, Tech, Education, Environment, General`,
       store: false,
       response_format: {
         type: 'text',
@@ -137,6 +152,77 @@ Return:
     exampleEn: (parsed.exampleEn || '').slice(0, 300),
     memoryTip: (parsed.memoryTip || '').slice(0, 300),
     topic,
+  };
+}
+
+/**
+ * Rewrite a learner's personal real-life sentence into natural IELTS English
+ * while preserving their personal context/meaning so the memory sticks.
+ */
+export async function polishPersonalSentenceWithAI(params: {
+  term: string;
+  collocation: string;
+  meaningVi: string;
+  userSentence: string;
+}): Promise<PersonalSentenceResult> {
+  const term = params.term.trim();
+  const collocation = params.collocation.trim() || term;
+  const meaningVi = params.meaningVi.trim();
+  const userSentence = params.userSentence.trim();
+
+  if (!userSentence || userSentence.length < 3) {
+    throw new Error('Hãy nhập một câu ngắn về bản thân (ít nhất 3 ký tự).');
+  }
+
+  const ai = getAiClient();
+  const parsed = await withRetry(async () => {
+    const interaction = await ai.interactions.create({
+      model: MODEL_NAME,
+      input: `You are a supportive IELTS speaking & writing coach for Vietnamese learners.
+The learner wants to remember the English vocabulary item below by linking it to their real life.
+Target word: "${term}"
+Collocation: "${collocation}"
+Vietnamese meaning: "${meaningVi}"
+Learner's draft sentence (may mix Vietnamese or have grammar mistakes): "${userSentence}"
+
+Rewrite it into ONE natural IELTS-level English sentence that:
+- Keeps the learner's exact real-life idea/emotion/story.
+- Naturally includes "${term}" (or "${collocation}" if appropriate).
+- Is at most 220 characters.
+
+Return JSON with:
+- naturalSentence: the polished English sentence (max 220 chars)
+- feedbackVi: 1 concise Vietnamese sentence explaining why the rewrite sounds more natural (max 180 chars)
+- usedTargetWord: true if naturalSentence naturally uses the target word or collocation`,
+      store: false,
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: {
+          type: 'object',
+          properties: {
+            naturalSentence: { type: 'string' },
+            feedbackVi: { type: 'string' },
+            usedTargetWord: { type: 'boolean' },
+          },
+          required: ['naturalSentence', 'feedbackVi', 'usedTargetWord'],
+        },
+      },
+    });
+    return parseGeminiJsonObject<PersonalSentenceResult>(interaction.output_text);
+  });
+
+  const naturalSentence = (parsed.naturalSentence || userSentence).trim().slice(0, 300);
+  if (!naturalSentence) {
+    throw new Error('AI chưa tạo được câu ví dụ. Vui lòng thử lại.');
+  }
+
+  return {
+    naturalSentence,
+    feedbackVi: (parsed.feedbackVi || 'Đã chỉnh lại câu tự nhiên hơn theo ý của bạn.')
+      .trim()
+      .slice(0, 220),
+    usedTargetWord: Boolean(parsed.usedTargetWord),
   };
 }
 

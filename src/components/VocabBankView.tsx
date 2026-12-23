@@ -11,9 +11,10 @@ import {
   Lightbulb,
   AlertCircle,
   RefreshCw,
+  Flame,
 } from 'lucide-react';
 import { VocabWord, WordStatus } from '../types';
-import { STATUS_META } from '../utils/srs';
+import { getLeechCount, isLeechWord, STATUS_META } from '../utils/srs';
 import { speakText } from '../utils/speech';
 import { autoFillVocabWithAI } from '../services/gemini';
 import { TOPICS } from '../data/seedWords';
@@ -41,7 +42,7 @@ export const VocabBankView: React.FC<VocabBankViewProps> = ({
   onSyncIdvWords,
 }) => {
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | WordStatus>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'leech' | WordStatus>('all');
   const [topicFilter, setTopicFilter] = useState<string>('All');
   const [modalOpen, setModalOpen] = useState(false);
   const [editingWord, setEditingWord] = useState<VocabWord | null>(null);
@@ -56,6 +57,8 @@ export const VocabBankView: React.FC<VocabBankViewProps> = ({
     return Array.from(set);
   }, [words]);
 
+  const leechTotal = useMemo(() => words.filter((w) => isLeechWord(w.id)).length, [words]);
+
   const filteredWords = useMemo(() => {
     const q = search.trim().toLowerCase();
     return words.filter((w) => {
@@ -64,7 +67,9 @@ export const VocabBankView: React.FC<VocabBankViewProps> = ({
         w.term.toLowerCase().includes(q) ||
         w.collocation.toLowerCase().includes(q) ||
         w.meaningVi.toLowerCase().includes(q);
-      const matchStatus = statusFilter === 'all' || w.status === statusFilter;
+      const matchStatus =
+        statusFilter === 'all' ||
+        (statusFilter === 'leech' ? isLeechWord(w.id) : w.status === statusFilter);
       const matchTopic = topicFilter === 'All' || w.topic === topicFilter;
       return matchSearch && matchStatus && matchTopic;
     });
@@ -213,20 +218,29 @@ export const VocabBankView: React.FC<VocabBankViewProps> = ({
 
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-xl">
-            {(['all', 'new', 'learning', 'reflex_ready', 'mastered_in_speech'] as const).map(
+            {(['all', 'leech', 'new', 'learning', 'reflex_ready', 'mastered_in_speech'] as const).map(
               (st) => {
                 const active = statusFilter === st;
                 return (
                   <button
                     key={st}
                     onClick={() => setStatusFilter(st)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition whitespace-nowrap ${
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition whitespace-nowrap inline-flex items-center gap-1 ${
                       active
-                        ? 'bg-white text-slate-900 shadow-sm'
-                        : 'text-slate-600 hover:text-slate-900'
+                        ? st === 'leech'
+                          ? 'bg-rose-600 text-white shadow-sm'
+                          : 'bg-white text-slate-900 shadow-sm'
+                        : st === 'leech'
+                          ? 'text-rose-700 hover:bg-rose-50'
+                          : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    {st === 'all' ? 'All' : STATUS_META[st].label}
+                    {st === 'leech' && <Flame className="w-3 h-3" />}
+                    {st === 'all'
+                      ? 'All'
+                      : st === 'leech'
+                        ? `Hay quên (${leechTotal})`
+                        : STATUS_META[st].label}
                   </button>
                 );
               }
@@ -265,12 +279,18 @@ export const VocabBankView: React.FC<VocabBankViewProps> = ({
                 <div className="space-y-3">
                   <div className="flex items-start justify-between gap-3">
                     <div>
-                      <div className="flex items-center gap-2 text-xs font-medium">
+                      <div className="flex flex-wrap items-center gap-2 text-xs font-medium">
                         <span className={`font-semibold ${meta.textClass}`}>{meta.label}</span>
                         <span aria-hidden="true" className="text-slate-300">
                           ·
                         </span>
                         <span className="text-slate-500">{word.topic}</span>
+                        {isLeechWord(word.id) && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 font-bold text-[11px]">
+                            <Flame className="w-3 h-3" />
+                            Hay quên ×{getLeechCount(word.id)}
+                          </span>
+                        )}
                       </div>
                       <h2 className="text-lg font-extrabold text-slate-900 mt-1">{word.term}</h2>
                       <p className="text-xs font-semibold text-indigo-600">{word.collocation}</p>

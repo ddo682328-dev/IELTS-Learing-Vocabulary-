@@ -134,6 +134,8 @@ export function applyRoleplayUsage(word: VocabWord): VocabWord {
         ? 'learning'
         : word.status;
 
+  recordWordHit(word.id, 2);
+
   return {
     ...word,
     status,
@@ -192,3 +194,156 @@ export const STATUS_META: Record<
     barClass: 'bg-emerald-500',
   },
 };
+
+const LEECH_STORAGE_KEY = 'echovocab_leech_v1';
+
+export function getLeechMap(): Record<string, number> {
+  try {
+    if (typeof localStorage === 'undefined') return {};
+    const raw = localStorage.getItem(LEECH_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const clean: Record<string, number> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof v === 'number' && Number.isFinite(v) && v > 0) {
+        clean[k] = Math.floor(v);
+      }
+    }
+    return clean;
+  } catch {
+    return {};
+  }
+}
+
+function saveLeechMap(map: Record<string, number>): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(LEECH_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage quota or private browsing errors
+  }
+}
+
+export function getLeechCount(wordId: string): number {
+  const map = getLeechMap();
+  return map[wordId] || 0;
+}
+
+export function isLeechWord(wordId: string): boolean {
+  return getLeechCount(wordId) >= 2;
+}
+
+export function recordWordMiss(wordId: string): number {
+  const map = getLeechMap();
+  const next = (map[wordId] || 0) + 1;
+  map[wordId] = next;
+  saveLeechMap(map);
+  return next;
+}
+
+export function recordWordHit(wordId: string, decrement = 1): number {
+  const map = getLeechMap();
+  const current = map[wordId] || 0;
+  const next = Math.max(0, current - Math.max(1, decrement));
+  if (next === 0) {
+    delete map[wordId];
+  } else {
+    map[wordId] = next;
+  }
+  saveLeechMap(map);
+  return next;
+}
+
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function normalizeRecallText(str: string): string {
+  return str
+    .toLowerCase()
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/[^a-z0-9'\s-]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function maskTermInExample(
+  exampleEn: string,
+  term: string,
+  collocation?: string
+): string {
+  if (!exampleEn.trim()) return '';
+  const candidates = [term, collocation || '']
+    .map((s) => s.replace(/\([^)]*\)/g, '').trim())
+    .filter((s) => s.length >= 2)
+    .sort((a, b) => b.length - a.length);
+
+  for (const cand of candidates) {
+    const exactRegex = new RegExp(`\\b${escapeRegExp(cand)}\\b`, 'gi');
+    if (exactRegex.test(exampleEn)) {
+      return exampleEn.replace(exactRegex, '_____');
+    }
+    const tokens = cand.split(/\s+/).filter(Boolean);
+    if (tokens.length === 1 && tokens[0].length >= 4) {
+      const stem = tokens[0].slice(0, Math.max(3, tokens[0].length - 2));
+      const stemRegex = new RegExp(`\\b${escapeRegExp(stem)}[a-z]*\\b`, 'gi');
+      if (stemRegex.test(exampleEn)) {
+        return exampleEn.replace(stemRegex, '_____');
+      }
+    } else if (tokens.length >= 2) {
+      const first = tokens[0];
+      const rest = tokens.slice(1).map(escapeRegExp).join('\\s+');
+      const stem = first.length >= 4 ? `${escapeRegExp(first.slice(0, first.length - 1))}[a-z]*` : escapeRegExp(first);
+      const phraseRegex = new RegExp(`\\b${stem}\\s+${rest}\\b`, 'gi');
+      if (phraseRegex.test(exampleEn)) {
+        return exampleEn.replace(phraseRegex, '_____');
+      }
+    }
+  }
+  return exampleEn;
+}
+
+export function buildRecallHint(term: string, revealMore = false): string {
+  const clean = term.replace(/\([^)]*\)/g, '').trim();
+  if (!clean) return '_____';
+  const words = clean.split(/\s+/).filter(Boolean);
+  const masked = words.map((w) => {
+    const lettersOnly = w.replace(/[^a-zA-Z]/g, '');
+    if (lettersOnly.length <= 2) return w[0] + '_'.repeat(Math.max(0, w.length - 1));
+    const show = revealMore ? Math.min(3, Math.max(2, Math.ceil(lettersOnly.length / 3))) : 1;
+    return w.slice(0, show) + '_'.repeat(Math.max(1, w.length - show));
+  });
+  const totalLetters = clean.replace(/[^a-zA-Z]/g, '').length;
+  return `${masked.join(' ')} (${totalLetters} chữ cái)`;
+}
+
+function isSimpleInflectionMatch(input: string, target: string): boolean {
+  if (!input || !target) return false;
+  if (input === target) return true;
+  if (input.split(' ').length !== target.split(' ').length) return false;
+  const iWords = input.split(' ');
+  const tWords = target.split(' ');
+  return iWords.every((iw, idx) => {
+    const tw = tWords[idx];
+    if (iw === tw) return true;
+    if (tw.length < 3) return false;
+    const suffixes = ['s', 'es', 'd', 'ed', 'ing'];
+    return suffixes.some((sf) => iw === tw + sf || tw === iw + sf);
+  });
+}
+
+export function isRecallAnswerMatch(
+  userInput: string,
+  term: string,
+  collocation?: string
+): boolean {
+  const normInput = normalizeRecallText(userInput);
+  if (!normInput) return false;
+  const normTerm = normalizeRecallText(term);
+  const normColloc = normalizeRecallText(collocation || '');
+
+  if (isSimpleInflectionMatch(normInput, normTerm)) return true;
+  if (normColloc && isSimpleInflectionMatch(normInput, normColloc)) return true;
+  return false;
+}

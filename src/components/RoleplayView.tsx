@@ -37,7 +37,7 @@ import {
 } from '../types';
 import { ROLEPLAY_SCENARIOS } from '../data/seedWords';
 import { evaluateRoleplayTurn, generateLiveSessionFeedback } from '../services/gemini';
-import { applyRoleplayUsage, isWordDue } from '../utils/srs';
+import { applyRoleplayUsage, getLeechCount, isLeechWord, isWordDue } from '../utils/srs';
 import { playSoundEffect, speakText } from '../utils/speech';
 import { LiveVoicePanel, LiveSessionEndPayload } from './LiveVoicePanel';
 import { MissionWordUsedEvent } from '../lib/geminiLive';
@@ -126,7 +126,11 @@ export const RoleplayView: React.FC<RoleplayViewProps> = ({
 
   const dueWords = useMemo(() => {
     const due = words.filter((w) => isWordDue(w));
-    return due.sort((a, b) => a.srs.nextReviewAt - b.srs.nextReviewAt);
+    return due.sort((a, b) => {
+      const leechDiff = getLeechCount(b.id) - getLeechCount(a.id);
+      if (leechDiff !== 0) return leechDiff;
+      return a.srs.nextReviewAt - b.srs.nextReviewAt;
+    });
   }, [words]);
 
   const computeMissionsForScenario = (sc: RoleplayScenario): ActiveMissionItem[] => {
@@ -717,6 +721,11 @@ export const RoleplayView: React.FC<RoleplayViewProps> = ({
                   <span className="text-[10px] font-mono opacity-60">○</span>
                 )}
                 <span>{m.term}</span>
+                {!done && m.linkedWord && isLeechWord(m.linkedWord.id) && (
+                  <span className="px-1.5 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[10px] font-bold">
+                    Hay quên
+                  </span>
+                )}
                 <span className="font-normal opacity-75 hidden sm:inline">({m.meaningVi})</span>
               </motion.div>
             );
