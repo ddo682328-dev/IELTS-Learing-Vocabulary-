@@ -1,8 +1,9 @@
 import React, { useMemo, useState } from 'react';
-import { X, CheckCircle2, Trophy, BookOpen, Zap, MessageCircle } from 'lucide-react';
+import { X, CheckCircle2, Trophy, BookOpen, Zap, MessageCircle, Sparkles } from 'lucide-react';
 import { FeedbackSummary, StudySession, VocabWord } from '../types';
 import { getLeechCount, isLeechWord, isWordDue } from '../utils/srs';
 import { SmartReviewStage } from './SmartReviewStage';
+import { StoryWeaverStage } from './StoryWeaverStage';
 import { ReflexDrillView } from './ReflexDrillView';
 import { RoleplayView } from './RoleplayView';
 
@@ -14,7 +15,7 @@ interface DailySessionFlowProps {
   onClose: () => void;
 }
 
-type Stage = 1 | 2 | 3 | 4;
+type Stage = 1 | 2 | 3 | 4 | 5;
 
 export const DailySessionFlow: React.FC<DailySessionFlowProps> = ({
   words,
@@ -62,17 +63,21 @@ export const DailySessionFlow: React.FC<DailySessionFlowProps> = ({
     setStage(2);
   };
 
-  const handleStage2Complete = (res: {
+  const handleStage2Complete = () => {
+    setStage(3);
+  };
+
+  const handleStage3Complete = (res: {
     score: number;
     avgResponseTimeMs: number;
     wordIds: string[];
   }) => {
     setReflexScore(res.score);
     setReflexAvgMs(res.avgResponseTimeMs);
-    setStage(3);
+    setStage(4);
   };
 
-  const handleStage3Complete = async (res: {
+  const handleStage4Complete = async (res: {
     score: number;
     wordIds: string[];
     missionsCompletedIds: string[];
@@ -100,8 +105,9 @@ export const DailySessionFlow: React.FC<DailySessionFlowProps> = ({
 
   const steps = [
     { num: 1, label: '01. Smart Review', icon: BookOpen },
-    { num: 2, label: '02. Speed Reflex', icon: Zap },
-    { num: 3, label: '03. AI Roleplay', icon: MessageCircle },
+    { num: 2, label: '02. Story Weaver', icon: Sparkles },
+    { num: 3, label: '03. Speed Reflex', icon: Zap },
+    { num: 4, label: '04. AI Roleplay', icon: MessageCircle },
   ];
 
   return (
@@ -112,7 +118,7 @@ export const DailySessionFlow: React.FC<DailySessionFlowProps> = ({
           {steps.map((s) => {
             const Icon = s.icon;
             const active = stage === s.num;
-            const done = stage > s.num || (stage === 3 && Boolean(roleplaySummary));
+            const done = stage > s.num || (stage === 4 && Boolean(roleplaySummary));
             return (
               <div
                 key={s.num}
@@ -154,27 +160,36 @@ export const DailySessionFlow: React.FC<DailySessionFlowProps> = ({
       )}
 
       {stage === 2 && (
+        <StoryWeaverStage
+          words={reviewCards.slice(0, 5)}
+          continueLabel="Tiếp tục Speed Reflex →"
+          onComplete={handleStage2Complete}
+          onSkip={handleStage2Complete}
+        />
+      )}
+
+      {stage === 3 && (
         <ReflexDrillView
           words={words}
           targetWords={reviewCards}
           isDailyStage
           onWordUpdated={onWordUpdated}
-          onCompleteSession={handleStage2Complete}
+          onCompleteSession={handleStage3Complete}
         />
       )}
 
-      {stage === 3 && (
+      {stage === 4 && (
         <div className="space-y-4">
           <RoleplayView
             words={words}
             presetMissionWords={missionCards}
             isDailyStage
             onWordUpdated={onWordUpdated}
-            onCompleteSession={handleStage3Complete}
+            onCompleteSession={handleStage4Complete}
           />
           {roleplaySummary && (
             <button
-              onClick={() => setStage(4)}
+              onClick={() => setStage(5)}
               className="w-full py-3.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm shadow-sm transition"
             >
               Claim Today&apos;s Streak &amp; View Daily Recap →
@@ -183,7 +198,7 @@ export const DailySessionFlow: React.FC<DailySessionFlowProps> = ({
         </div>
       )}
 
-      {stage === 4 && (
+      {stage === 5 && (
         <div className="surface-card border border-slate-200/70 p-8 text-center space-y-6 animate-fade-up">
           <div className="w-16 h-16 rounded-2xl bg-amber-100 text-amber-600 flex items-center justify-center mx-auto">
             <Trophy className="w-8 h-8" />

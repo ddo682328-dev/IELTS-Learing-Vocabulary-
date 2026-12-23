@@ -501,3 +501,231 @@ Return strict JSON:
     },
   };
 }
+
+export interface StoryBlankSegment {
+  before: string;
+  targetTerm: string;
+  hintVi: string;
+  after: string;
+}
+
+export interface StoryWeaverData {
+  title: string;
+  titleVi: string;
+  storySummaryVi: string;
+  segments: StoryBlankSegment[];
+}
+
+/**
+ * Weave 3-5 target vocabulary items into one memorable mini-story with a plot twist
+ * structured as cloze segments so learners remember the words together in context.
+ */
+export async function generateStoryWeaverWithAI(
+  words: Array<{ term: string; collocation: string; meaningVi: string; topic: string }>
+): Promise<StoryWeaverData> {
+  const picked = words.slice(0, 5).filter((w) => w.term.trim().length > 0);
+  if (picked.length === 0) {
+    throw new Error('Cần ít nhất 1 từ vựng để tạo câu chuyện.');
+  }
+
+  const ai = getAiClient();
+  const vocabList = picked
+    .map(
+      (w, i) =>
+        `${i + 1}. term="${w.term}" | collocation="${w.collocation}" | meaningVi="${w.meaningVi}" | topic="${w.topic}"`
+    )
+    .join('\n');
+
+  const parsed = await withRetry(async () => {
+    const interaction = await ai.interactions.create({
+      model: MODEL_NAME,
+      input: `You are a creative IELTS memory coach for Vietnamese students.
+Weave ALL ${picked.length} vocabulary items below into ONE short, vivid, slightly surprising or funny English mini-story (IELTS Band 5.5-6.5) with a memorable plot twist at the end.
+
+Vocabulary items:
+${vocabList}
+
+Split the story into EXACTLY ${picked.length} consecutive "segments" — one segment per vocabulary item (each term used once as targetTerm, matching the exact "term" string provided).
+Each segment has:
+- before: sentence text immediately BEFORE the blank (must flow naturally from the previous segment's "after")
+- targetTerm: the EXACT target "term" string (do NOT put it inside "before" or "after")
+- hintVi: short Vietnamese meaning hint (max 60 chars)
+- after: sentence text immediately AFTER the blank (end with natural punctuation)
+
+Also return:
+- title: catchy short English title (max 80 chars)
+- titleVi: Vietnamese title (max 100 chars)
+- storySummaryVi: 1-2 short Vietnamese sentences explaining the plot twist so the learner remembers all words together (max 240 chars)`,
+      store: false,
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: {
+          type: 'object',
+          properties: {
+            title: { type: 'string' },
+            titleVi: { type: 'string' },
+            storySummaryVi: { type: 'string' },
+            segments: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  before: { type: 'string' },
+                  targetTerm: { type: 'string' },
+                  hintVi: { type: 'string' },
+                  after: { type: 'string' },
+                },
+                required: ['before', 'targetTerm', 'hintVi', 'after'],
+              },
+            },
+          },
+          required: ['title', 'titleVi', 'storySummaryVi', 'segments'],
+        },
+      },
+    });
+    return parseGeminiJsonObject<StoryWeaverData>(interaction.output_text);
+  });
+
+  const hintByLower = new Map(picked.map((w) => [w.term.trim().toLowerCase(), w.meaningVi]));
+  const rawSegments = Array.isArray(parsed.segments) ? parsed.segments : [];
+  const validSegments: StoryBlankSegment[] = rawSegments
+    .filter((s) => s && typeof s.targetTerm === 'string' && s.targetTerm.trim().length > 0)
+    .slice(0, picked.length)
+    .map((s) => {
+      const term = s.targetTerm.trim();
+      return {
+        before: String(s.before || '').trim(),
+        targetTerm: term,
+        hintVi: String(s.hintVi || hintByLower.get(term.toLowerCase()) || 'nghĩa tiếng Việt')
+          .trim()
+          .slice(0, 80),
+        after: String(s.after || '').trim(),
+      };
+    });
+
+  if (validSegments.length === 0) {
+    throw new Error('AI chưa tách được đoạn truyện Cloze hợp lệ. Vui lòng thử lại.');
+  }
+
+  return {
+    title: String(parsed.title || 'Unexpected Story').trim().slice(0, 100),
+    titleVi: String(parsed.titleVi || 'Câu chuyện bất ngờ').trim().slice(0, 120),
+    storySummaryVi: String(parsed.storySummaryVi || '').trim().slice(0, 260),
+    segments: validSegments,
+  };
+}
+
+/**
+ * Dynamically generate a tailored IELTS / real-life roleplay scenario
+ * built specifically around 2-3 target words the learner needs to memorize deeply.
+ */
+export async function generateCustomRoleplayScenario(
+  words: Array<{ term: string; collocation: string; meaningVi: string; topic: string }>
+): Promise<RoleplayScenario> {
+  const picked = words.slice(0, 3).filter((w) => w.term.trim().length > 0);
+  if (picked.length === 0) {
+    throw new Error('Cần ít nhất 1 từ vựng để tạo tình huống Roleplay.');
+  }
+
+  const ai = getAiClient();
+  const vocabList = picked
+    .map(
+      (w, i) =>
+        `${i + 1}. "${w.term}" (collocation: "${w.collocation}", meaning: "${w.meaningVi}", topic: "${w.topic}")`
+    )
+    .join('\n');
+
+  const parsed = await withRetry(async () => {
+    const interaction = await ai.interactions.create({
+      model: MODEL_NAME,
+      input: `You are an IELTS Speaking scenario designer.
+Create ONE vivid, realistic roleplay or IELTS Speaking Part 2/3 mini-debate scenario where the learner can naturally use ALL of these target words:
+${vocabList}
+
+Return JSON with:
+- title: short English scenario title (max 80 chars)
+- titleVi: concise Vietnamese title (max 110 chars)
+- category: exactly one of "Daily", "Work", "Travel", "Social"
+- difficulty: exactly one of "Beginner", "Intermediate", "Confident"
+- roleAi: who the AI plays (max 70 chars)
+- roleUser: who the learner plays (max 70 chars)
+- setting: vivid setting description in English (max 180 chars)
+- goal: clear speaking goal in English (max 180 chars)
+- openingLine: AI's natural opening line, 1-2 short spoken sentences that invite the learner to talk (max 220 chars)`,
+      store: false,
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: {
+          type: 'object',
+          properties: {
+            title: { type: 'string' },
+            titleVi: { type: 'string' },
+            category: { type: 'string' },
+            difficulty: { type: 'string' },
+            roleAi: { type: 'string' },
+            roleUser: { type: 'string' },
+            setting: { type: 'string' },
+            goal: { type: 'string' },
+            openingLine: { type: 'string' },
+          },
+          required: [
+            'title',
+            'titleVi',
+            'category',
+            'difficulty',
+            'roleAi',
+            'roleUser',
+            'setting',
+            'goal',
+            'openingLine',
+          ],
+        },
+      },
+    });
+    return parseGeminiJsonObject<Omit<RoleplayScenario, 'id' | 'estimatedMinutes' | 'suggestedChunks'>>(
+      interaction.output_text
+    );
+  });
+
+  const validCategories = new Set(['Daily', 'Work', 'Travel', 'Social']);
+  const validDifficulties = new Set(['Beginner', 'Intermediate', 'Confident']);
+  const category =
+    parsed.category && validCategories.has(parsed.category)
+      ? (parsed.category as RoleplayScenario['category'])
+      : 'Social';
+  const difficulty =
+    parsed.difficulty && validDifficulties.has(parsed.difficulty)
+      ? (parsed.difficulty as RoleplayScenario['difficulty'])
+      : 'Intermediate';
+
+  return {
+    id: `ai-custom-${Date.now()}`,
+    title: String(parsed.title || 'Custom IELTS Discussion').trim().slice(0, 80),
+    titleVi: String(parsed.titleVi || 'Tình huống IELTS theo từ vựng của bạn')
+      .trim()
+      .slice(0, 110),
+    category,
+    difficulty,
+    estimatedMinutes: 3,
+    roleAi: String(parsed.roleAi || 'IELTS Speaking Partner').trim().slice(0, 70),
+    roleUser: String(parsed.roleUser || 'Student / Speaker').trim().slice(0, 70),
+    setting: String(parsed.setting || 'A lively discussion about everyday and social issues.')
+      .trim()
+      .slice(0, 180),
+    goal: String(parsed.goal || 'Share your opinion and naturally weave in all 3 target chunks.')
+      .trim()
+      .slice(0, 180),
+    openingLine: String(
+      parsed.openingLine ||
+        "Hi! Let's jump right into today's topic — what is your honest opinion about this?"
+    )
+      .trim()
+      .slice(0, 220),
+    suggestedChunks: picked.map((w) => ({
+      term: w.term,
+      meaningVi: w.meaningVi,
+    })),
+  };
+}

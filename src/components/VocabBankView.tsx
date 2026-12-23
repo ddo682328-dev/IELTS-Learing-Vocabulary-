@@ -18,6 +18,7 @@ import { getLeechCount, isLeechWord, STATUS_META } from '../utils/srs';
 import { speakText } from '../utils/speech';
 import { autoFillVocabWithAI } from '../services/gemini';
 import { TOPICS } from '../data/seedWords';
+import { StoryWeaverStage } from './StoryWeaverStage';
 
 interface VocabBankViewProps {
   words: VocabWord[];
@@ -49,6 +50,7 @@ export const VocabBankView: React.FC<VocabBankViewProps> = ({
   const [form, setForm] = useState(EMPTY_FORM);
   const [isAutoFilling, setIsAutoFilling] = useState(false);
   const [isSyncingIdv, setIsSyncingIdv] = useState(false);
+  const [storyModalOpen, setStoryModalOpen] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
 
   const availableTopics = useMemo(() => {
@@ -74,6 +76,19 @@ export const VocabBankView: React.FC<VocabBankViewProps> = ({
       return matchSearch && matchStatus && matchTopic;
     });
   }, [words, search, statusFilter, topicFilter]);
+
+  const storyPool = useMemo(() => {
+    const source = filteredWords.length >= 3 ? filteredWords : words;
+    return [...source]
+      .sort((a, b) => {
+        const leechDiff = getLeechCount(b.id) - getLeechCount(a.id);
+        if (leechDiff !== 0) return leechDiff;
+        const aDone = a.status === 'mastered_in_speech' ? 1 : 0;
+        const bDone = b.status === 'mastered_in_speech' ? 1 : 0;
+        return aDone - bDone;
+      })
+      .slice(0, 5);
+  }, [filteredWords, words]);
 
   const openAddModal = () => {
     setEditingWord(null);
@@ -175,6 +190,14 @@ export const VocabBankView: React.FC<VocabBankViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          <button
+            onClick={() => setStoryModalOpen(true)}
+            disabled={words.length < 2}
+            className="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-amber-50 border border-amber-200 hover:bg-amber-100 text-amber-800 text-sm font-semibold shadow-sm transition whitespace-nowrap disabled:opacity-50"
+          >
+            <Sparkles className="w-4 h-4 text-amber-600" />
+            Dệt truyện AI
+          </button>
           {onSyncIdvWords && (
             <button
               onClick={async () => {
@@ -502,6 +525,38 @@ export const VocabBankView: React.FC<VocabBankViewProps> = ({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Story Weaver Modal */}
+      {storyModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Story Weaver"
+        >
+          <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto space-y-3 my-auto">
+            <div className="flex items-center justify-between px-1">
+              <span className="text-xs font-bold text-white/90">
+                Chủ đề đang chọn: {topicFilter}
+              </span>
+              <button
+                type="button"
+                onClick={() => setStoryModalOpen(false)}
+                className="p-2 rounded-xl bg-white/15 hover:bg-white/25 text-white transition"
+                aria-label="Đóng Story Weaver"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <StoryWeaverStage
+              words={storyPool}
+              continueLabel="Đóng & Quay lại Kho từ"
+              onComplete={() => setStoryModalOpen(false)}
+              onSkip={() => setStoryModalOpen(false)}
+            />
           </div>
         </div>
       )}

@@ -36,7 +36,11 @@ import {
   VocabWord,
 } from '../types';
 import { ROLEPLAY_SCENARIOS } from '../data/seedWords';
-import { evaluateRoleplayTurn, generateLiveSessionFeedback } from '../services/gemini';
+import {
+  evaluateRoleplayTurn,
+  generateCustomRoleplayScenario,
+  generateLiveSessionFeedback,
+} from '../services/gemini';
 import { applyRoleplayUsage, getLeechCount, isLeechWord, isWordDue } from '../utils/srs';
 import { playSoundEffect, speakText } from '../utils/speech';
 import { LiveVoicePanel, LiveSessionEndPayload } from './LiveVoicePanel';
@@ -119,6 +123,8 @@ export const RoleplayView: React.FC<RoleplayViewProps> = ({
   const [isFinished, setIsFinished] = useState(false);
   const [finalizedMissions, setFinalizedMissions] = useState(false);
   const [savedTerms, setSavedTerms] = useState<string[]>([]);
+  const [isGeneratingScenario, setIsGeneratingScenario] = useState(false);
+  const [scenarioGenError, setScenarioGenError] = useState<string | null>(null);
 
   const chatEndRef = useRef<HTMLDivElement>(null);
   const completedTermsRef = useRef<string[]>([]);
@@ -133,7 +139,46 @@ export const RoleplayView: React.FC<RoleplayViewProps> = ({
     });
   }, [words]);
 
-  const computeMissionsForScenario = (sc: RoleplayScenario): ActiveMissionItem[] => {
+  const targetWordsForCustomScenario = useMemo(() => {
+    if (presetMissionWords && presetMissionWords.length > 0) {
+      return presetMissionWords.slice(0, 3);
+    }
+    const picked: VocabWord[] = [];
+    const seen = new Set<string>();
+    const addUnique = (w: VocabWord) => {
+      if (picked.length >= 3 || seen.has(w.id)) return;
+      seen.add(w.id);
+      picked.push(w);
+    };
+    dueWords.forEach(addUnique);
+    if (picked.length < 3) {
+      [...words]
+        .sort((a, b) => {
+          const leechDiff = getLeechCount(b.id) - getLeechCount(a.id);
+          if (leechDiff !== 0) return leechDiff;
+          const aDone = a.status === 'mastered_in_speech' ? 1 : 0;
+          const bDone = b.status === 'mastered_in_speech' ? 1 : 0;
+          return aDone - bDone;
+        })
+        .forEach(addUnique);
+    }
+    return picked;
+  }, [presetMissionWords, dueWords, words]);
+
+  const computeMissionsForScenario = (
+    sc: RoleplayScenario,
+    forcedWords?: VocabWord[]
+  ): ActiveMissionItem[] => {
+    if (forcedWords && forcedWords.length > 0) {
+      return forcedWords.slice(0, 3).map((w) => ({
+        key: w.id,
+        term: w.term,
+        meaningVi: w.meaningVi,
+        linkedWord: w,
+        fromDueBank: true,
+      }));
+    }
+
     if (presetMissionWords && presetMissionWords.length > 0) {
       return presetMissionWords.slice(0, 3).map((w) => ({
         key: w.id,
@@ -185,8 +230,8 @@ export const RoleplayView: React.FC<RoleplayViewProps> = ({
     });
   };
 
-  const startScenario = (selected: RoleplayScenario) => {
-    const missions = computeMissionsForScenario(selected);
+  const startScenario = (selected: RoleplayScenario, forcedWords?: VocabWord[]) => {
+    const missions = computeMissionsForScenario(selected, forcedWords);
     setScenario(selected);
     setActiveMissions(missions);
     const opening: RoleplayMessage = {
@@ -201,12 +246,42 @@ export const RoleplayView: React.FC<RoleplayViewProps> = ({
     setIeltsFeedback(null);
     setUserTurns(0);
     setApiError(null);
+    setScenarioGenError(null);
     setIsFinished(false);
     setIsGeneratingFeedback(false);
     setFinalizedMissions(false);
     setSavedTerms([]);
     if (interactionMode === 'text') {
       speakText(selected.openingLine);
+    }
+  };
+
+  const handleGenerateCustomScenario = async (explicitWords?: VocabWord[]) => {
+    const pool = (
+      explicitWords && explicitWords.length > 0 ? explicitWords : targetWordsForCustomScenario
+    ).slice(0, 3);
+    if (pool.length === 0 || isGeneratingScenario) return;
+
+    setIsGeneratingScenario(true);
+    setScenarioGenError(null);
+    try {
+      const customScenario = await generateCustomRoleplayScenario(
+        pool.map((w) => ({
+          term: w.term,
+          collocation: w.collocation,
+          meaningVi: w.meaningVi,
+          topic: w.topic,
+        }))
+      );
+      startScenario(customScenario, pool);
+    } catch (err) {
+      setScenarioGenError(
+        err instanceof Error
+          ? err.message
+          : 'Không thể tạo tình huống AI lúc này. Vui lòng thử lại.'
+      );
+    } finally {
+      setIsGeneratingScenario(false);
     }
   };
 
@@ -532,6 +607,64 @@ export const RoleplayView: React.FC<RoleplayViewProps> = ({
           </button>
         </div>
 
+        {/* Dynamic AI Scenario Generator */}
+        {targetWordsForCustomScenario.length > 0 && (
+          <div className="surface-card border border-indigo-200/80 bg-gradient-to-br from-indigo-50/70 via-white to-amber-50/40 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-2.5">
+              <div className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-700">
+                <Sparkles className="w-3.5 h-3.5 text-indigo-600" />
+                Dynamic AI Roleplay · Khớp đúng từ bạn đang học
+              </div>
+              <h2 className="text-base sm:text-lg font-extrabold text-slate-900">
+                Tạo tình huống IELTS theo đúng {targetWordsForCustomScenario.length} từ cần nhớ
+              </h2>
+              <p className="text-xs text-slate-600 leading-relaxed max-w-xl">
+                AI tự dựng bối cảnh nói / tranh biện thực tế xoay quanh đúng các từ ưu tiên bên dưới rồi vào luyện trực tiếp với <span className="font-mono font-semibold text-indigo-700">gemini-4-live</span>.
+              </p>
+              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                {targetWordsForCustomScenario.map((w) => (
+                  <span
+                    key={w.id}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-indigo-200/70 text-xs font-semibold text-indigo-800"
+                  >
+                    <span>{w.term}</span>
+                    {isLeechWord(w.id) && (
+                      <span className="px-1.5 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[10px] font-bold">
+                        Hay quên
+                      </span>
+                    )}
+                  </span>
+                ))}
+              </div>
+              {scenarioGenError && (
+                <p className="text-xs text-rose-700 font-medium flex items-center gap-1.5">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                  {scenarioGenError}
+                </p>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => void handleGenerateCustomScenario()}
+              disabled={isGeneratingScenario}
+              className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-xs sm:text-sm font-bold shadow-sm transition whitespace-nowrap shrink-0 self-start sm:self-center"
+            >
+              {isGeneratingScenario ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  Đang dựng tình huống...
+                </>
+              ) : (
+                <>
+                  <Sparkles className="w-4 h-4" />
+                  Tạo tình huống &amp; Vào nói ngay
+                </>
+              )}
+            </button>
+          </div>
+        )}
+
         {/* 8-Scenario Grid */}
         <div className="grid sm:grid-cols-2 gap-4">
           {filteredScenarios.map((sc, idx) => {
@@ -680,6 +813,27 @@ export const RoleplayView: React.FC<RoleplayViewProps> = ({
                   Text Chat
                 </button>
               </div>
+            )}
+
+            {!isFinished && (
+              <button
+                type="button"
+                onClick={() => {
+                  const linked = activeMissions
+                    .map((m) => m.linkedWord)
+                    .filter((w): w is VocabWord => Boolean(w));
+                  void handleGenerateCustomScenario(linked);
+                }}
+                disabled={isGeneratingScenario}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 disabled:opacity-50 px-3 py-1.5 rounded-xl transition whitespace-nowrap shrink-0"
+              >
+                {isGeneratingScenario ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="w-3.5 h-3.5" />
+                )}
+                Đổi sang tình huống AI khớp từ
+              </button>
             )}
 
             {!isDailyStage && (
