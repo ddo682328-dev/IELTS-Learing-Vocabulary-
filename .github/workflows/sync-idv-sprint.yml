@@ -1,0 +1,72 @@
+name: Sync IELTS Duong Vu 3-Day Sprint
+
+on:
+  schedule:
+    # 08:00 and 20:00 Vietnam time (UTC+7)
+    - cron: '0 1 * * *'
+    - cron: '0 13 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-idv-sprint
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Sync active 3-day vocabulary sprint
+        env:
+          IDV_CLASS: ${{ secrets.IDV_CLASS }}
+          IDV_STUDENT: ${{ secrets.IDV_STUDENT }}
+          IDV_PIN: ${{ secrets.IDV_PIN }}
+          VITE_GEMINI_API_KEY: ${{ secrets.VITE_GEMINI_API_KEY }}
+        run: python3 scripts/sync_idv_sprint.py
+
+      - name: Check for vocabulary changes
+        id: diff
+        run: |
+          if git diff --quiet -- src/data/idvSprint.ts src/data/idvL86Words.ts; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Node.js
+        if: steps.diff.outputs.changed == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install dependencies
+        if: steps.diff.outputs.changed == 'true'
+        run: npm install --no-audit --no-fund
+
+      - name: Verify TypeScript
+        if: steps.diff.outputs.changed == 'true'
+        run: npm run lint
+
+      - name: Verify Production Build
+        if: steps.diff.outputs.changed == 'true'
+        run: npm run build
+
+      - name: Commit and push updated sprint
+        if: steps.diff.outputs.changed == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add src/data/idvSprint.ts src/data/idvL86Words.ts
+          LESSON_TITLE=$(python3 -c 'import re,json; s=open("src/data/idvSprint.ts",encoding="utf-8").read(); m=json.loads(re.search(r"export const IDV_ACTIVE_SPRINT: IdvSprintMeta = (\{.*?\});\n\nconst",s,re.S).group(1)); print(f"Lesson {m[\"sessionNumber\"]} - {m[\"title\"]} ({len(m[\"words\"])} words)")')
+          git commit -m "chore(sprint): auto-sync $LESSON_TITLE"
+          git push origin HEAD:main

@@ -146,6 +146,23 @@ def save_bank(content: str, match: re.Match[str], seeds: list[dict]) -> None:
     BANK_PATH.write_text(content[: match.start(1)] + new_json + content[match.end(1) :], encoding="utf-8")
 
 
+def load_existing_sprint() -> dict | None:
+    if not SPRINT_PATH.exists():
+        return None
+    try:
+        content = SPRINT_PATH.read_text(encoding="utf-8")
+        m = re.search(
+            r"export const IDV_ACTIVE_SPRINT: IdvSprintMeta = (\{.*?\});\n\nconst",
+            content,
+            re.S,
+        )
+        if not m:
+            return None
+        return json.loads(m.group(1))
+    except Exception:
+        return None
+
+
 def main() -> None:
     class_code = os.environ.get("IDV_CLASS", "").strip()
     student_code = os.environ.get("IDV_STUDENT", "").strip()
@@ -232,14 +249,31 @@ def main() -> None:
     if tabs_cleaned > 0 or brand_new:
         save_bank(bank_content, bank_match, bank_seeds)
 
-    sprint_meta = {
+    existing_sprint = load_existing_sprint()
+    comparable_new = {
         "classCode": class_code,
         "sessionNumber": int(active_asg.get("sessionNumber") or 0),
         "exerciseId": ex_id,
         "title": str(active_asg.get("exerciseTitle") or active_asg.get("title") or "IDV Vocabulary Sprint"),
         "deadlineIso": str(active_asg.get("deadline") or ""),
-        "syncedAtIso": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         "words": sprint_words,
+    }
+    if existing_sprint is not None:
+        comparable_old = {
+            "classCode": existing_sprint.get("classCode", ""),
+            "sessionNumber": int(existing_sprint.get("sessionNumber") or 0),
+            "exerciseId": existing_sprint.get("exerciseId", ""),
+            "title": existing_sprint.get("title", ""),
+            "deadlineIso": existing_sprint.get("deadlineIso", ""),
+            "words": existing_sprint.get("words", []),
+        }
+        if comparable_old == comparable_new and tabs_cleaned == 0 and not brand_new:
+            print("No sprint changes detected; skipping write.")
+            return
+
+    sprint_meta = {
+        **comparable_new,
+        "syncedAtIso": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
     }
 
     ts_out = f"""import {{ VocabWord }} from '../types';
