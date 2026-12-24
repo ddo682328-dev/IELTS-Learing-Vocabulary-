@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { X, CheckCircle2, Trophy, BookOpen, Zap, MessageCircle, Sparkles } from 'lucide-react';
 import { FeedbackSummary, StudySession, VocabWord } from '../types';
 import { getLeechCount, isLeechWord, isWordDue } from '../utils/srs';
+import { computeWordForgettingRisk } from '../utils/reminders';
 import { SmartReviewStage } from './SmartReviewStage';
 import { StoryWeaverStage } from './StoryWeaverStage';
 import { ReflexDrillView } from './ReflexDrillView';
@@ -39,23 +40,19 @@ export const DailySessionFlow: React.FC<DailySessionFlowProps> = ({
 
   const reviewCards = useMemo(() => {
     if (focusWords && focusWords.length > 0) {
-      const pool = [...focusWords].sort((a, b) => {
+      const now = Date.now();
+      return [...focusWords].sort((a, b) => {
+        const riskDiff = computeWordForgettingRisk(b, now) - computeWordForgettingRisk(a, now);
+        if (riskDiff !== 0) return riskDiff;
         const leechDiff = getLeechCount(b.id) - getLeechCount(a.id);
         if (leechDiff !== 0) return leechDiff;
-        const aNew = a.status === 'new' ? 1 : 0;
-        const bNew = b.status === 'new' ? 1 : 0;
-        if (aNew !== bNew) return bNew - aNew;
-        const aDue = isWordDue(a) ? 1 : 0;
-        const bDue = isWordDue(b) ? 1 : 0;
-        if (aDue !== bDue) return bDue - aDue;
         return a.srs.nextReviewAt - b.srs.nextReviewAt;
       });
-      return pool.slice(0, Math.min(Math.max(8, dailyGoal || 5), pool.length));
     }
     const due = words.filter((w) => isWordDue(w));
     const pool = [...(due.length > 0 ? due : words)];
     pool.sort((a, b) => getLeechCount(b.id) - getLeechCount(a.id));
-    return pool.slice(0, Math.min(Math.max(3, dailyGoal || 5), 10));
+    return pool.slice(0, Math.min(Math.max(3, dailyGoal || 5), 25));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -79,22 +76,26 @@ export const DailySessionFlow: React.FC<DailySessionFlowProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reviewCards, words, focusWords, hasFocus, stage]);
 
+  const [reflexQuestionCount, setReflexQuestionCount] = useState(0);
+
   const handleStage1Complete = (ids: string[]) => {
     setReviewedIds(ids);
     setStage(2);
   };
 
-  const handleStage2Complete = () => {
-    setStage(3);
-  };
-
-  const handleStage3Complete = (res: {
+  const handleStage2Complete = (res: {
     score: number;
     avgResponseTimeMs: number;
     wordIds: string[];
+    totalQuestions?: number;
   }) => {
     setReflexScore(res.score);
     setReflexAvgMs(res.avgResponseTimeMs);
+    setReflexQuestionCount(res.totalQuestions || res.wordIds.length);
+    setStage(3);
+  };
+
+  const handleStage3Complete = () => {
     setStage(4);
   };
 
@@ -125,9 +126,9 @@ export const DailySessionFlow: React.FC<DailySessionFlowProps> = ({
   };
 
   const steps = [
-    { num: 1, label: '01. Smart Review', icon: BookOpen },
-    { num: 2, label: '02. Story Weaver', icon: Sparkles },
-    { num: 3, label: '03. Speed Reflex', icon: Zap },
+    { num: 1, label: '01. Flashcard (Smart Review)', icon: BookOpen },
+    { num: 2, label: '02. Multi-Choice Reflex (25+)', icon: Zap },
+    { num: 3, label: '03. Story Weaver', icon: Sparkles },
     { num: 4, label: '04. AI Roleplay', icon: MessageCircle },
   ];
 
@@ -189,21 +190,23 @@ export const DailySessionFlow: React.FC<DailySessionFlowProps> = ({
       )}
 
       {stage === 2 && (
-        <StoryWeaverStage
-          words={reviewCards.slice(0, 5)}
-          continueLabel="Tiếp tục Speed Reflex →"
-          onComplete={handleStage2Complete}
-          onSkip={handleStage2Complete}
+        <ReflexDrillView
+          words={hasFocus && focusWords && focusWords.length >= 4 ? focusWords : words}
+          targetWords={reviewCards}
+          minQuestions={hasFocus ? Math.max(25, reviewCards.length) : Math.max(5, reviewCards.length)}
+          autoReinforceWrong={hasFocus}
+          isDailyStage
+          onWordUpdated={onWordUpdated}
+          onCompleteSession={handleStage2Complete}
         />
       )}
 
       {stage === 3 && (
-        <ReflexDrillView
-          words={hasFocus && focusWords && focusWords.length >= 4 ? focusWords : words}
-          targetWords={reviewCards}
-          isDailyStage
-          onWordUpdated={onWordUpdated}
-          onCompleteSession={handleStage3Complete}
+        <StoryWeaverStage
+          words={reviewCards}
+          continueLabel="Tiếp tục AI Roleplay →"
+          onComplete={handleStage3Complete}
+          onSkip={handleStage3Complete}
         />
       )}
 
@@ -250,7 +253,9 @@ export const DailySessionFlow: React.FC<DailySessionFlowProps> = ({
               <div className="text-xl font-black font-mono tabular-nums text-sky-700">
                 {reflexScore}
               </div>
-              <div className="text-xs font-semibold text-slate-600 mt-0.5">Reflex Score</div>
+              <div className="text-xs font-semibold text-slate-600 mt-0.5">
+                Reflex Score{reflexQuestionCount > 0 ? ` (${reflexQuestionCount} câu)` : ''}
+              </div>
             </div>
             <div className="p-3.5 rounded-xl bg-emerald-50/80">
               <div className="text-xl font-black font-mono tabular-nums text-emerald-700">

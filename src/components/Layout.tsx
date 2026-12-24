@@ -16,6 +16,7 @@ import {
   HardDrive,
   Volume2,
   Target,
+  Bell,
 } from 'lucide-react';
 import { TabId, UserProfile } from '../types';
 import { isFirebaseConfigured } from '../services/storage';
@@ -31,6 +32,8 @@ interface LayoutProps {
   onGoogleSignIn: () => void;
   onSignOut: () => void;
   onUpdateDailyGoal: (goal: number) => Promise<void>;
+  urgentReminderCount?: number;
+  onOpenReminders?: () => void;
   children: React.ReactNode;
 }
 
@@ -51,6 +54,8 @@ export const Layout: React.FC<LayoutProps> = ({
   onGoogleSignIn,
   onSignOut,
   onUpdateDailyGoal,
+  urgentReminderCount = 0,
+  onOpenReminders,
   children,
 }) => {
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -172,6 +177,21 @@ export const Layout: React.FC<LayoutProps> = ({
                 </p>
               </div>
               <div className="flex items-center gap-1 shrink-0">
+                {onOpenReminders && (
+                  <button
+                    onClick={onOpenReminders}
+                    title="Lịch nhắc học & Thông báo"
+                    aria-label="Lịch nhắc học và Thông báo"
+                    className="relative p-2 rounded-xl text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 transition"
+                  >
+                    <Bell className="w-4 h-4" />
+                    {urgentReminderCount > 0 && (
+                      <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center leading-none">
+                        {urgentReminderCount > 9 ? '9+' : urgentReminderCount}
+                      </span>
+                    )}
+                  </button>
+                )}
                 <button
                   onClick={openSettings}
                   title="Preferences & Account"
@@ -225,6 +245,20 @@ export const Layout: React.FC<LayoutProps> = ({
             <Flame className="w-3.5 h-3.5 fill-amber-500 text-amber-500" />
             {profile.streakCount}d
           </span>
+          {onOpenReminders && (
+            <button
+              onClick={onOpenReminders}
+              aria-label="Lịch nhắc học và Thông báo"
+              className="relative p-2 rounded-xl text-slate-600 hover:text-indigo-600 hover:bg-white transition"
+            >
+              <Bell className="w-4 h-4" />
+              {urgentReminderCount > 0 && (
+                <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center leading-none">
+                  {urgentReminderCount > 9 ? '9+' : urgentReminderCount}
+                </span>
+              )}
+            </button>
+          )}
           <button
             onClick={openSettings}
             aria-label="Open preferences"
@@ -314,7 +348,7 @@ export const Layout: React.FC<LayoutProps> = ({
                   id="daily-goal-range"
                   type="range"
                   min={3}
-                  max={20}
+                  max={25}
                   step={1}
                   value={dailyGoalInput}
                   onChange={(e) => setDailyGoalInput(Number(e.target.value))}

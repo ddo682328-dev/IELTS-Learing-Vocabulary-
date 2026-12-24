@@ -17,7 +17,15 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import { FeedbackSummary, IeltsSpeakingFeedback, RoleplayCorrection, VocabWord } from '../types';
-import { applyReflexResult, applyRoleplayUsage, scoreReflexAnswer } from '../utils/srs';
+import {
+  applyReflexResult,
+  applyRoleplayUsage,
+  getLeechCount,
+  recordWordHit,
+  recordWordMiss,
+  scoreReflexAnswer,
+} from '../utils/srs';
+import { getSprintWordsFromBank, IDV_ACTIVE_SPRINT } from '../data/idvSprint';
 import { playSoundEffect, speakText } from '../utils/speech';
 import { generateLiveSessionFeedback } from '../services/gemini';
 import { LiveVoicePanel, LiveSessionEndPayload } from './LiveVoicePanel';
@@ -26,19 +34,22 @@ import { MissionWordUsedEvent } from '../lib/geminiLive';
 interface ReflexDrillViewProps {
   words: VocabWord[];
   targetWords?: VocabWord[];
+  minQuestions?: number;
+  autoReinforceWrong?: boolean;
   isDailyStage?: boolean;
   onWordUpdated: (word: VocabWord) => Promise<void>;
   onCompleteSession?: (result: {
     score: number;
     avgResponseTimeMs: number;
     wordIds: string[];
+    totalQuestions?: number;
     missionsCompletedIds?: string[];
     feedbackSummary?: FeedbackSummary;
   }) => void;
 }
 
 type DrillMode = 'live' | 'choice' | 'input';
-type PromptKind = 'meaning' | 'blank' | 'intent';
+type PromptKind = 'meaning' | 'blank' | 'collocation' | 'intent';
 
 interface DrillQuestion {
   word: VocabWord;
@@ -46,52 +57,108 @@ interface DrillQuestion {
   promptLabel: string;
   promptText: string;
   options: string[];
+  isReinforce?: boolean;
 }
 
 const TIME_LIMIT_MS = 5000;
+const BLANK_TIME_LIMIT_MS = 7000;
+const MAX_REINFORCE_QUESTIONS = 10;
 
 function escapeRegex(str: string): string {
   return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function buildQuestions(pool: VocabWord[], allWords: VocabWord[], count = 5): DrillQuestion[] {
-  const shuffled = [...pool].sort(() => Math.random() - 0.5).slice(0, Math.min(count, pool.length));
-  const kinds: PromptKind[] = ['meaning', 'blank', 'intent'];
+function buildSingleQuestion(
+  word: VocabWord,
+  allWords: VocabWord[],
+  kind: PromptKind,
+  isReinforce = false
+): DrillQuestion {
+  const seenTerms = new Set<string>([word.term.trim().toLowerCase()]);
+  const distractors: string[] = [];
+  const shuffledAll = [...allWords].sort(() => Math.random() - 0.5);
+  for (const w of shuffledAll) {
+    if (distractors.length >= 3) break;
+    const key = w.term.trim().toLowerCase();
+    if (!key || seenTerms.has(key)) continue;
+    seenTerms.add(key);
+    distractors.push(w.term);
+  }
 
-  return shuffled.map((word, idx) => {
-    const kind = kinds[idx % kinds.length];
-    const distractors = allWords
-      .filter((w) => w.id !== word.id)
-      .sort(() => Math.random() - 0.5)
-      .slice(0, 3)
-      .map((w) => w.term);
+  const options = [...distractors, word.term].sort(() => Math.random() - 0.5);
 
-    const options = [...distractors, word.term].sort(() => Math.random() - 0.5);
+  let promptLabel = 'Vietnamese Prompt';
+  let promptText = word.meaningVi;
+  const regex = new RegExp(`\\b${escapeRegex(word.term)}\\b`, 'i');
+  const fallbackRegex = new RegExp(escapeRegex(word.term), 'i');
 
-    let promptLabel = 'Vietnamese Prompt';
-    let promptText = word.meaningVi;
-
-    if (kind === 'blank' && word.exampleEn) {
-      const regex = new RegExp(escapeRegex(word.term), 'i');
-      if (regex.test(word.exampleEn)) {
-        promptLabel = 'Fill in the Blank';
-        promptText = word.exampleEn.replace(regex, '______');
-      } else {
-        promptLabel = 'Complete the Collocation';
-        promptText = `${word.meaningVi} → (${word.collocation.replace(regex, '______')})`;
-      }
-    } else if (kind === 'intent') {
-      promptLabel = 'Quick Communication Intent';
-      promptText = `Bạn muốn diễn đạt ý: "${word.meaningVi}"`;
+  if (kind === 'blank' && word.exampleEn) {
+    if (regex.test(word.exampleEn)) {
+      promptLabel = 'Fill in the Blank';
+      promptText = word.exampleEn.replace(regex, '______');
+    } else if (fallbackRegex.test(word.exampleEn)) {
+      promptLabel = 'Fill in the Blank';
+      promptText = word.exampleEn.replace(fallbackRegex, '______');
+    } else {
+      promptLabel = 'Complete the Collocation';
+      promptText = `${word.meaningVi} → (${word.collocation.replace(fallbackRegex, '______')})`;
     }
+  } else if (kind === 'collocation' && word.collocation && word.collocation !== word.term) {
+    promptLabel = 'Complete the Collocation';
+    promptText = `${word.meaningVi} → (${word.collocation.replace(fallbackRegex, '______')})`;
+  } else if (kind === 'intent') {
+    promptLabel = 'Quick Communication Intent';
+    promptText = `Bạn muốn diễn đạt ý: "${word.meaningVi}"`;
+  }
 
-    return { word, kind, promptLabel, promptText, options };
+  return { word, kind, promptLabel, promptText, options, isReinforce };
+}
+
+function buildQuestions(pool: VocabWord[], allWords: VocabWord[], count = 5): DrillQuestion[] {
+  if (pool.length === 0) return [];
+  const kinds: PromptKind[] = ['meaning', 'blank', 'collocation', 'intent'];
+  const effectiveTarget = Math.max(1, count);
+
+  const firstPass = [...pool].sort(() => Math.random() - 0.5);
+  const pickedWords: VocabWord[] = [];
+
+  for (const w of firstPass) {
+    if (pickedWords.length >= effectiveTarget) break;
+    pickedWords.push(w);
+  }
+
+  // If target count > pool size, top up prioritizing higher leech words (no adjacent duplicate)
+  if (pickedWords.length < effectiveTarget) {
+    const priorityExtras = [...pool].sort((a, b) => {
+      const leechDiff = getLeechCount(b.id) - getLeechCount(a.id);
+      if (leechDiff !== 0) return leechDiff;
+      return Math.random() - 0.5;
+    });
+    let guard = 0;
+    while (pickedWords.length < effectiveTarget && guard < effectiveTarget * 3) {
+      const prevId = pickedWords[pickedWords.length - 1]?.id;
+      const candidate =
+        priorityExtras.find((w, idx) => idx === guard % priorityExtras.length && w.id !== prevId) ||
+        priorityExtras[guard % priorityExtras.length];
+      if (candidate) {
+        pickedWords.push(candidate);
+      }
+      guard += 1;
+    }
+  }
+
+  return pickedWords.map((word, idx) => {
+    const kind = kinds[idx % kinds.length];
+    const isRepeat = idx >= pool.length;
+    return buildSingleQuestion(word, allWords, kind, isRepeat);
   });
 }
 
 export const ReflexDrillView: React.FC<ReflexDrillViewProps> = ({
   words,
   targetWords,
+  minQuestions,
+  autoReinforceWrong,
   isDailyStage = false,
   onWordUpdated,
   onCompleteSession,
@@ -100,11 +167,29 @@ export const ReflexDrillView: React.FC<ReflexDrillViewProps> = ({
     () => (targetWords && targetWords.length > 0 ? targetWords : words),
     [targetWords, words]
   );
+  const sprintPool = useMemo(() => getSprintWordsFromBank(words), [words]);
 
-  const [mode, setMode] = useState<DrillMode>(isDailyStage ? 'choice' : 'live');
+  const [questionCountPreset, setQuestionCountPreset] = useState<5 | 10 | 25>(() =>
+    sprintPool.length >= 2 ? 25 : 5
+  );
+
+  const activePool = useMemo(() => {
+    if (isDailyStage) return sourcePool;
+    if (questionCountPreset >= 25 && sprintPool.length >= 2) return sprintPool;
+    return sourcePool;
+  }, [isDailyStage, questionCountPreset, sprintPool, sourcePool]);
+
+  const effectiveQuestionCount =
+    minQuestions ?? (isDailyStage ? Math.max(5, sourcePool.length) : questionCountPreset);
+  const shouldReinforce =
+    autoReinforceWrong ?? (!isDailyStage && questionCountPreset >= 25);
+
+  const [mode, setMode] = useState<DrillMode>(() =>
+    isDailyStage ? 'choice' : sprintPool.length >= 2 ? 'choice' : 'live'
+  );
   const [started, setStarted] = useState(isDailyStage);
   const [questions, setQuestions] = useState<DrillQuestion[]>(() =>
-    buildQuestions(sourcePool, words, 5)
+    buildQuestions(activePool, words, effectiveQuestionCount)
   );
   const [qIndex, setQIndex] = useState(0);
   const [remainingMs, setRemainingMs] = useState(TIME_LIMIT_MS);
@@ -131,17 +216,20 @@ export const ReflexDrillView: React.FC<ReflexDrillViewProps> = ({
   feedbackRef.current = feedback;
   const liveCompletedRef = useRef<string[]>([]);
   liveCompletedRef.current = liveCompletedTerms;
+  const reinforceCountRef = useRef(0);
 
   const currentQ = questions[qIndex];
-  const liveDrillWords = useMemo(() => questions.map((q) => q.word), [questions]);
+  const currentTimeLimitMs = currentQ?.kind === 'blank' ? BLANK_TIME_LIMIT_MS : TIME_LIMIT_MS;
+  const liveDrillWords = useMemo(() => questions.slice(0, 8).map((q) => q.word), [questions]);
 
   const handleEvaluate = useCallback(
     async (userText: string, timedOut = false) => {
       if (feedbackRef.current || !currentQ) return;
 
+      const limitMs = currentQ.kind === 'blank' ? BLANK_TIME_LIMIT_MS : TIME_LIMIT_MS;
       const elapsed = timedOut
-        ? TIME_LIMIT_MS
-        : Math.min(TIME_LIMIT_MS, Date.now() - startTimeRef.current);
+        ? limitMs
+        : Math.min(limitMs, Date.now() - startTimeRef.current);
       const normalizedInput = userText.trim().toLowerCase();
       const normalizedTarget = currentQ.word.term.trim().toLowerCase();
       const normalizedColloc = currentQ.word.collocation.trim().toLowerCase();
@@ -152,7 +240,7 @@ export const ReflexDrillView: React.FC<ReflexDrillViewProps> = ({
           normalizedInput === normalizedColloc ||
           normalizedInput.includes(normalizedTarget));
 
-      const pts = scoreReflexAnswer(isCorrect, elapsed);
+      const pts = scoreReflexAnswer(isCorrect, Math.min(TIME_LIMIT_MS, elapsed));
       setFeedback({
         status: timedOut ? 'timeout' : isCorrect ? 'correct' : 'wrong',
         points: pts,
@@ -160,26 +248,48 @@ export const ReflexDrillView: React.FC<ReflexDrillViewProps> = ({
         answer: currentQ.word.term,
       });
 
+      if (isCorrect) {
+        recordWordHit(currentQ.word.id, 1);
+      } else {
+        recordWordMiss(currentQ.word.id);
+        if (
+          shouldReinforce &&
+          mode !== 'live' &&
+          reinforceCountRef.current < MAX_REINFORCE_QUESTIONS
+        ) {
+          reinforceCountRef.current += 1;
+          const altKind: PromptKind =
+            currentQ.kind === 'meaning' ? 'blank' : currentQ.kind === 'blank' ? 'collocation' : 'meaning';
+          const reinforceQ = buildSingleQuestion(currentQ.word, words, altKind, true);
+          setQuestions((prev) => {
+            const insertAt = Math.min(prev.length, qIndex + 4);
+            const next = [...prev];
+            next.splice(insertAt, 0, reinforceQ);
+            return next;
+          });
+        }
+      }
+
       setScores((prev) => [...prev, pts]);
       setResponseTimes((prev) => [...prev, elapsed]);
       playSoundEffect(isCorrect ? 'correct' : 'wrong');
       speakText(currentQ.word.collocation);
 
-      const updated = applyReflexResult(currentQ.word, isCorrect, elapsed);
+      const updated = applyReflexResult(currentQ.word, isCorrect, Math.min(TIME_LIMIT_MS, elapsed));
       await onWordUpdated(updated);
     },
-    [currentQ, onWordUpdated]
+    [currentQ, onWordUpdated, shouldReinforce, mode, words, qIndex]
   );
 
   useEffect(() => {
     if (!started || finished || feedback || !currentQ || mode === 'live') return;
 
     startTimeRef.current = Date.now();
-    setRemainingMs(TIME_LIMIT_MS);
+    setRemainingMs(currentTimeLimitMs);
 
     const interval = window.setInterval(() => {
       const elapsed = Date.now() - startTimeRef.current;
-      const left = Math.max(0, TIME_LIMIT_MS - elapsed);
+      const left = Math.max(0, currentTimeLimitMs - elapsed);
       setRemainingMs(left);
       if (left <= 0) {
         window.clearInterval(interval);
@@ -188,7 +298,7 @@ export const ReflexDrillView: React.FC<ReflexDrillViewProps> = ({
     }, 50);
 
     return () => window.clearInterval(interval);
-  }, [started, finished, feedback, qIndex, currentQ, handleEvaluate, mode]);
+  }, [started, finished, feedback, qIndex, currentQ, handleEvaluate, mode, currentTimeLimitMs]);
 
   const handleLiveReflexWordDetected = (event: MissionWordUsedEvent) => {
     if (!event.isNatural) return;
@@ -308,10 +418,12 @@ export const ReflexDrillView: React.FC<ReflexDrillViewProps> = ({
           ? Math.round(responseTimes.reduce((a, b) => a + b, 0) / responseTimes.length)
           : TIME_LIMIT_MS;
       if (onCompleteSession) {
+        const uniqueIds = Array.from(new Set(questions.map((q) => q.word.id))).slice(0, 50);
         onCompleteSession({
           score: avgScore,
           avgResponseTimeMs,
-          wordIds: questions.map((q) => q.word.id),
+          wordIds: uniqueIds,
+          totalQuestions: questions.length,
         });
       }
     } else {
@@ -319,9 +431,13 @@ export const ReflexDrillView: React.FC<ReflexDrillViewProps> = ({
     }
   };
 
-  const restartDrill = (nextMode?: DrillMode) => {
+  const restartDrill = (nextMode?: DrillMode, overrideCount?: 5 | 10 | 25) => {
     if (nextMode) setMode(nextMode);
-    setQuestions(buildQuestions(sourcePool, words, 5));
+    const chosenCount = overrideCount ?? effectiveQuestionCount;
+    const pool =
+      !isDailyStage && chosenCount >= 25 && sprintPool.length >= 2 ? sprintPool : activePool;
+    reinforceCountRef.current = 0;
+    setQuestions(buildQuestions(pool, words, chosenCount));
     setQIndex(0);
     setScores([]);
     setResponseTimes([]);
@@ -433,13 +549,47 @@ export const ReflexDrillView: React.FC<ReflexDrillViewProps> = ({
             </button>
           </div>
 
+          {mode !== 'live' && (
+            <div className="space-y-2">
+              <div className="text-xs font-bold text-slate-600">Số lượng câu phản xạ</div>
+              <div className="flex flex-wrap gap-2">
+                {([25, 10, 5] as const).map((cnt) => {
+                  const active = questionCountPreset === cnt;
+                  const label =
+                    cnt === 25
+                      ? `25+ câu (${sprintPool.length >= 2 ? `IDV Buổi ${IDV_ACTIVE_SPRINT.sessionNumber}` : 'Tự lặp câu sai'})`
+                      : `${cnt} câu`;
+                  return (
+                    <button
+                      key={cnt}
+                      type="button"
+                      onClick={() => setQuestionCountPreset(cnt)}
+                      className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition ${
+                        active
+                          ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
+                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+              {questionCountPreset >= 25 && (
+                <p className="text-[11px] text-indigo-700 font-medium">
+                  Phủ đủ toàn bộ {sprintPool.length >= 2 ? sprintPool.length : sourcePool.length} từ + tự động chèn lại tối đa 10 câu củng cố khi bạn trả lời sai.
+                </p>
+              )}
+            </div>
+          )}
+
           <button
-            onClick={() => restartDrill()}
+            onClick={() => restartDrill(undefined, questionCountPreset)}
             className="w-full py-3.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm shadow-sm transition"
           >
             {mode === 'live'
               ? 'Launch Live Voice Reflex Session'
-              : 'Start 5-Question Reflex Drill'}
+              : `Start ${questionCountPreset >= 25 ? '25+' : questionCountPreset}-Question Reflex Drill`}
           </button>
         </div>
       </div>
@@ -653,16 +803,23 @@ COACHING & VOICE RULES:
 
   if (!currentQ) return null;
 
-  const pct = (remainingMs / TIME_LIMIT_MS) * 100;
+  const pct = (remainingMs / currentTimeLimitMs) * 100;
   const barColor = pct > 45 ? 'bg-emerald-500' : pct > 20 ? 'bg-amber-400' : 'bg-rose-500';
 
   return (
     <div className="space-y-5 animate-fade-up">
       {/* Top Bar */}
       <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-bold font-mono tabular-nums text-slate-500">
-          Question {qIndex + 1} / {questions.length}
-        </span>
+        <div className="flex items-center gap-2">
+          <span className="text-xs font-bold font-mono tabular-nums text-slate-500">
+            Question {qIndex + 1} / {questions.length}
+          </span>
+          {currentQ.isReinforce && (
+            <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">
+              Câu củng cố
+            </span>
+          )}
+        </div>
 
         <div className="inline-flex p-1 rounded-xl bg-slate-100 text-xs font-semibold">
           {!isDailyStage && (

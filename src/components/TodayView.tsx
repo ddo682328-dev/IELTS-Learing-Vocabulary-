@@ -13,10 +13,13 @@ import {
   Cloud,
   CalendarClock,
   Target,
+  BellRing,
+  AlertTriangle,
 } from 'lucide-react';
 import { StudySession, TabId, UserProfile, VocabWord } from '../types';
 import { isLeechWord, isWordDue } from '../utils/srs';
 import { getSprintWordsFromBank, IDV_ACTIVE_SPRINT } from '../data/idvSprint';
+import { analyzeForgettingRisk } from '../utils/reminders';
 
 interface TodayViewProps {
   profile: UserProfile;
@@ -26,6 +29,7 @@ interface TodayViewProps {
   onStartDailySession: () => void;
   onStartSprintSession: () => void;
   onOpenSprintBank: () => void;
+  onOpenReminders: () => void;
   onNavigate: (tab: TabId) => void;
   onGoogleSignIn: () => void;
 }
@@ -66,6 +70,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
   onStartDailySession,
   onStartSprintSession,
   onOpenSprintBank,
+  onOpenReminders,
   onNavigate,
   onGoogleSignIn,
 }) => {
@@ -86,6 +91,11 @@ export const TodayView: React.FC<TodayViewProps> = ({
   const sprintLeech = sprintWords.filter((w) => isLeechWord(w.id)).length;
   const sprintPercent = sprintTotal > 0 ? Math.round((sprintPracticed / sprintTotal) * 100) : 0;
   const { countdown: sprintCountdown, deadlineLabel: sprintDeadlineLabel } = formatSprintCountdown(
+    IDV_ACTIVE_SPRINT.deadlineIso
+  );
+  const forgettingAnalysis = analyzeForgettingRisk(
+    words,
+    sprintWords,
     IDV_ACTIVE_SPRINT.deadlineIso
   );
 
@@ -198,7 +208,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
               className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs sm:text-sm font-bold shadow-sm transition whitespace-nowrap"
             >
               <Play className="w-3.5 h-3.5 fill-white" />
-              Ôn ngay {sprintTotal} từ này (4 bước)
+              Ôn đủ {sprintTotal} từ + Trắc nghiệm 25+ câu
             </button>
             <button
               type="button"
@@ -215,6 +225,66 @@ export const TodayView: React.FC<TodayViewProps> = ({
             className="h-full bg-indigo-600 transition-all duration-300"
             style={{ width: `${sprintPercent}%` }}
           />
+        </div>
+      </section>
+
+      {/* Adaptive Forgetting-Risk & Study Schedule Banner */}
+      <section
+        className={`surface-card border p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
+          forgettingAnalysis.level === 'critical'
+            ? 'border-rose-200 bg-rose-50/70'
+            : forgettingAnalysis.level === 'warning'
+              ? 'border-amber-200 bg-amber-50/60'
+              : 'border-emerald-200 bg-emerald-50/60'
+        }`}
+      >
+        <div className="space-y-1.5 min-w-0">
+          <div className="flex flex-wrap items-center gap-2 text-xs font-extrabold">
+            {forgettingAnalysis.level === 'critical' ? (
+              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+            ) : (
+              <BellRing
+                className={`w-4 h-4 shrink-0 ${
+                  forgettingAnalysis.level === 'warning' ? 'text-amber-600' : 'text-emerald-600'
+                }`}
+              />
+            )}
+            <span
+              className={
+                forgettingAnalysis.level === 'critical'
+                  ? 'text-rose-900'
+                  : forgettingAnalysis.level === 'warning'
+                    ? 'text-amber-900'
+                    : 'text-emerald-900'
+              }
+            >
+              {forgettingAnalysis.headlineVi}
+            </span>
+          </div>
+          <p className="text-xs text-slate-700 leading-relaxed">{forgettingAnalysis.bodyVi}</p>
+          <p className="text-[11px] font-semibold text-slate-500">
+            Nhắc học kế tiếp: <strong className="text-slate-700">{forgettingAnalysis.nextSlotLabel}</strong>
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {forgettingAnalysis.level !== 'calm' && (
+            <button
+              type="button"
+              onClick={onStartSprintSession}
+              className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition whitespace-nowrap"
+            >
+              Ôn ngay
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onOpenReminders}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white border border-slate-200 hover:border-indigo-300 text-indigo-700 text-xs font-bold transition whitespace-nowrap"
+          >
+            <BellRing className="w-3.5 h-3.5" />
+            Lịch nhắc &amp; Thông báo
+          </button>
         </div>
       </section>
 

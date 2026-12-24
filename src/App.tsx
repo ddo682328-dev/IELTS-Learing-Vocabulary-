@@ -32,6 +32,8 @@ import { StatsView } from './components/StatsView';
 import { DailySessionFlow } from './components/DailySessionFlow';
 import { CelebrationBurst, CelebrationEvent } from './components/CelebrationBurst';
 import { ToastStack } from './components/ToastStack';
+import { StudyReminderModal } from './components/StudyReminderModal';
+import { analyzeForgettingRisk, checkAndFireScheduledReminder } from './utils/reminders';
 
 export default function App() {
   const [loading, setLoading] = useState(true);
@@ -41,6 +43,7 @@ export default function App() {
   const [vocabInitialFilter, setVocabInitialFilter] = useState<'all' | 'sprint' | undefined>(
     undefined
   );
+  const [reminderModalOpen, setReminderModalOpen] = useState(false);
 
   const [storageMode, setStorageMode] = useState<'firebase' | 'local'>('local');
   const [connectionState, setConnectionState] = useState<'connected' | 'offline'>('connected');
@@ -274,6 +277,31 @@ export default function App() {
   );
 
   const sprintWords = useMemo(() => getSprintWordsFromBank(words), [words]);
+  const forgettingAnalysis = useMemo(
+    () => analyzeForgettingRisk(words, sprintWords, IDV_ACTIVE_SPRINT.deadlineIso),
+    [words, sprintWords]
+  );
+
+  // Check scheduled & adaptive forgetting-risk reminders every minute
+  useEffect(() => {
+    if (loading || !profile || words.length === 0) return;
+
+    const runCheck = () => {
+      void checkAndFireScheduledReminder(
+        wordsRef.current,
+        sprintWords,
+        IDV_ACTIVE_SPRINT.deadlineIso
+      ).then((res) => {
+        if (res?.fired) {
+          pushToast('warning', `${res.title}: ${res.body}`);
+        }
+      });
+    };
+
+    runCheck();
+    const timer = window.setInterval(runCheck, 60_000);
+    return () => window.clearInterval(timer);
+  }, [loading, profile, words.length, sprintWords, pushToast]);
 
   const handleSyncIdvWords = useCallback(
     async (silent = false) => {
@@ -463,6 +491,8 @@ export default function App() {
         onGoogleSignIn={handleGoogleSignIn}
         onSignOut={handleSignOut}
         onUpdateDailyGoal={handleUpdateDailyGoal}
+        urgentReminderCount={forgettingAnalysis.criticalWords.length}
+        onOpenReminders={() => setReminderModalOpen(true)}
       >
         {inDailyLoop ? (
           <DailySessionFlow
@@ -502,6 +532,7 @@ export default function App() {
                   setVocabInitialFilter('sprint');
                   setActiveTab('vocab');
                 }}
+                onOpenReminders={() => setReminderModalOpen(true)}
                 onNavigate={setActiveTab}
                 onGoogleSignIn={handleGoogleSignIn}
               />
@@ -566,6 +597,18 @@ export default function App() {
           </>
         )}
       </Layout>
+
+      <StudyReminderModal
+        isOpen={reminderModalOpen}
+        onClose={() => setReminderModalOpen(false)}
+        words={words}
+        sprintWords={sprintWords}
+        onStartFocusedReview={() => {
+          setDailyFocusSprint(true);
+          setInDailyLoop(true);
+        }}
+        onNotifyToast={pushToast}
+      />
     </>
   );
 }
