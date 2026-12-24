@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Search,
   Plus,
@@ -12,16 +12,19 @@ import {
   AlertCircle,
   RefreshCw,
   Flame,
+  Target,
 } from 'lucide-react';
 import { VocabWord, WordStatus } from '../types';
 import { getLeechCount, isLeechWord, STATUS_META } from '../utils/srs';
 import { speakText } from '../utils/speech';
 import { autoFillVocabWithAI } from '../services/gemini';
 import { TOPICS } from '../data/seedWords';
+import { IDV_ACTIVE_SPRINT, isSprintWord } from '../data/idvSprint';
 import { StoryWeaverStage } from './StoryWeaverStage';
 
 interface VocabBankViewProps {
   words: VocabWord[];
+  initialStatusFilter?: 'all' | 'sprint' | 'leech' | WordStatus;
   onSaveWord: (word: VocabWord, isNew: boolean) => Promise<void>;
   onDeleteWord: (wordId: string) => Promise<void>;
   onSyncIdvWords?: () => Promise<number>;
@@ -38,12 +41,21 @@ const EMPTY_FORM = {
 
 export const VocabBankView: React.FC<VocabBankViewProps> = ({
   words,
+  initialStatusFilter,
   onSaveWord,
   onDeleteWord,
   onSyncIdvWords,
 }) => {
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'leech' | WordStatus>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'sprint' | 'leech' | WordStatus>(
+    initialStatusFilter || 'all'
+  );
+
+  useEffect(() => {
+    if (initialStatusFilter) {
+      setStatusFilter(initialStatusFilter);
+    }
+  }, [initialStatusFilter]);
   const [topicFilter, setTopicFilter] = useState<string>('All');
   const [modalOpen, setModalOpen] = useState(false);
   const [editingWord, setEditingWord] = useState<VocabWord | null>(null);
@@ -60,6 +72,7 @@ export const VocabBankView: React.FC<VocabBankViewProps> = ({
   }, [words]);
 
   const leechTotal = useMemo(() => words.filter((w) => isLeechWord(w.id)).length, [words]);
+  const sprintTotal = useMemo(() => words.filter((w) => isSprintWord(w)).length, [words]);
 
   const filteredWords = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -71,7 +84,11 @@ export const VocabBankView: React.FC<VocabBankViewProps> = ({
         w.meaningVi.toLowerCase().includes(q);
       const matchStatus =
         statusFilter === 'all' ||
-        (statusFilter === 'leech' ? isLeechWord(w.id) : w.status === statusFilter);
+        (statusFilter === 'sprint'
+          ? isSprintWord(w)
+          : statusFilter === 'leech'
+            ? isLeechWord(w.id)
+            : w.status === statusFilter);
       const matchTopic = topicFilter === 'All' || w.topic === topicFilter;
       return matchSearch && matchStatus && matchTopic;
     });
@@ -241,33 +258,40 @@ export const VocabBankView: React.FC<VocabBankViewProps> = ({
 
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-xl">
-            {(['all', 'leech', 'new', 'learning', 'reflex_ready', 'mastered_in_speech'] as const).map(
-              (st) => {
-                const active = statusFilter === st;
-                return (
-                  <button
-                    key={st}
-                    onClick={() => setStatusFilter(st)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition whitespace-nowrap inline-flex items-center gap-1 ${
-                      active
-                        ? st === 'leech'
+            {(
+              ['all', 'sprint', 'leech', 'new', 'learning', 'reflex_ready', 'mastered_in_speech'] as const
+            ).map((st) => {
+              const active = statusFilter === st;
+              return (
+                <button
+                  key={st}
+                  onClick={() => setStatusFilter(st)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition whitespace-nowrap inline-flex items-center gap-1 ${
+                    active
+                      ? st === 'sprint'
+                        ? 'bg-indigo-600 text-white shadow-sm'
+                        : st === 'leech'
                           ? 'bg-rose-600 text-white shadow-sm'
                           : 'bg-white text-slate-900 shadow-sm'
+                      : st === 'sprint'
+                        ? 'text-indigo-700 hover:bg-indigo-50'
                         : st === 'leech'
                           ? 'text-rose-700 hover:bg-rose-50'
                           : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    {st === 'leech' && <Flame className="w-3 h-3" />}
-                    {st === 'all'
-                      ? 'All'
+                  }`}
+                >
+                  {st === 'sprint' && <Target className="w-3 h-3" />}
+                  {st === 'leech' && <Flame className="w-3 h-3" />}
+                  {st === 'all'
+                    ? 'All'
+                    : st === 'sprint'
+                      ? `Thi 3 ngày (${sprintTotal})`
                       : st === 'leech'
                         ? `Hay quên (${leechTotal})`
                         : STATUS_META[st].label}
-                  </button>
-                );
-              }
-            )}
+                </button>
+              );
+            })}
           </div>
 
           <select
@@ -308,6 +332,12 @@ export const VocabBankView: React.FC<VocabBankViewProps> = ({
                           ·
                         </span>
                         <span className="text-slate-500">{word.topic}</span>
+                        {isSprintWord(word) && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700 font-bold text-[11px]">
+                            <Target className="w-3 h-3" />
+                            Buổi {IDV_ACTIVE_SPRINT.sessionNumber} · Thi 3 ngày
+                          </span>
+                        )}
                         {isLeechWord(word.id) && (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 font-bold text-[11px]">
                             <Flame className="w-3 h-3" />

@@ -10,6 +10,8 @@ import { RoleplayView } from './RoleplayView';
 interface DailySessionFlowProps {
   words: VocabWord[];
   dailyGoal: number;
+  focusWords?: VocabWord[];
+  focusLabel?: string;
   onWordUpdated: (word: VocabWord) => Promise<void>;
   onFinishDailySession: (session: StudySession) => Promise<void>;
   onClose: () => void;
@@ -20,6 +22,8 @@ type Stage = 1 | 2 | 3 | 4 | 5;
 export const DailySessionFlow: React.FC<DailySessionFlowProps> = ({
   words,
   dailyGoal,
+  focusWords,
+  focusLabel,
   onWordUpdated,
   onFinishDailySession,
   onClose,
@@ -31,7 +35,23 @@ export const DailySessionFlow: React.FC<DailySessionFlowProps> = ({
   const [missionsCompleted, setMissionsCompleted] = useState<string[]>([]);
   const [roleplaySummary, setRoleplaySummary] = useState<FeedbackSummary | undefined>();
 
+  const hasFocus = Boolean(focusWords && focusWords.length > 0);
+
   const reviewCards = useMemo(() => {
+    if (focusWords && focusWords.length > 0) {
+      const pool = [...focusWords].sort((a, b) => {
+        const leechDiff = getLeechCount(b.id) - getLeechCount(a.id);
+        if (leechDiff !== 0) return leechDiff;
+        const aNew = a.status === 'new' ? 1 : 0;
+        const bNew = b.status === 'new' ? 1 : 0;
+        if (aNew !== bNew) return bNew - aNew;
+        const aDue = isWordDue(a) ? 1 : 0;
+        const bDue = isWordDue(b) ? 1 : 0;
+        if (aDue !== bDue) return bDue - aDue;
+        return a.srs.nextReviewAt - b.srs.nextReviewAt;
+      });
+      return pool.slice(0, Math.min(Math.max(8, dailyGoal || 5), pool.length));
+    }
     const due = words.filter((w) => isWordDue(w));
     const pool = [...(due.length > 0 ? due : words)];
     pool.sort((a, b) => getLeechCount(b.id) - getLeechCount(a.id));
@@ -40,11 +60,12 @@ export const DailySessionFlow: React.FC<DailySessionFlowProps> = ({
   }, []);
 
   const missionCards = useMemo(() => {
+    const basePool = hasFocus && focusWords ? focusWords : words;
     const candidateMap = new Map<string, VocabWord>();
     reviewCards.forEach((w) => candidateMap.set(w.id, w));
     if (candidateMap.size < 3) {
-      words.forEach((w) => candidateMap.set(w.id, w));
-    } else {
+      basePool.forEach((w) => candidateMap.set(w.id, w));
+    } else if (!hasFocus) {
       words.filter((w) => isLeechWord(w.id)).forEach((w) => candidateMap.set(w.id, w));
     }
     const candidates = Array.from(candidateMap.values()).sort((a, b) => {
@@ -56,7 +77,7 @@ export const DailySessionFlow: React.FC<DailySessionFlowProps> = ({
     });
     return candidates.slice(0, Math.min(3, candidates.length));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [reviewCards, words, stage]);
+  }, [reviewCards, words, focusWords, hasFocus, stage]);
 
   const handleStage1Complete = (ids: string[]) => {
     setReviewedIds(ids);
@@ -113,7 +134,14 @@ export const DailySessionFlow: React.FC<DailySessionFlowProps> = ({
   return (
     <div className="space-y-6 animate-fade-up">
       {/* Guided Loop Header */}
-      <div className="surface-card border border-slate-200/70 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="surface-card border border-slate-200/70 p-4 space-y-3">
+        {focusLabel && (
+          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-100 text-indigo-800 text-xs font-bold">
+            <span>Mục tiêu:</span>
+            <span>{focusLabel}</span>
+          </div>
+        )}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-center gap-3 sm:gap-5">
           {steps.map((s) => {
             const Icon = s.icon;
@@ -149,6 +177,7 @@ export const DailySessionFlow: React.FC<DailySessionFlowProps> = ({
         >
           <X className="w-4 h-4" /> Exit Session
         </button>
+        </div>
       </div>
 
       {stage === 1 && (
@@ -170,7 +199,7 @@ export const DailySessionFlow: React.FC<DailySessionFlowProps> = ({
 
       {stage === 3 && (
         <ReflexDrillView
-          words={words}
+          words={hasFocus && focusWords && focusWords.length >= 4 ? focusWords : words}
           targetWords={reviewCards}
           isDailyStage
           onWordUpdated={onWordUpdated}

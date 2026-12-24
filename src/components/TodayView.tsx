@@ -11,9 +11,12 @@ import {
   Layers,
   ArrowRight,
   Cloud,
+  CalendarClock,
+  Target,
 } from 'lucide-react';
 import { StudySession, TabId, UserProfile, VocabWord } from '../types';
-import { isWordDue } from '../utils/srs';
+import { isLeechWord, isWordDue } from '../utils/srs';
+import { getSprintWordsFromBank, IDV_ACTIVE_SPRINT } from '../data/idvSprint';
 
 interface TodayViewProps {
   profile: UserProfile;
@@ -21,8 +24,38 @@ interface TodayViewProps {
   sessions: StudySession[];
   storageMode: 'firebase' | 'local';
   onStartDailySession: () => void;
+  onStartSprintSession: () => void;
+  onOpenSprintBank: () => void;
   onNavigate: (tab: TabId) => void;
   onGoogleSignIn: () => void;
+}
+
+function formatSprintCountdown(deadlineIso: string): { countdown: string; deadlineLabel: string } {
+  if (!deadlineIso) return { countdown: 'Chu kỳ 3 ngày', deadlineLabel: '' };
+  const targetMs = Date.parse(deadlineIso);
+  if (Number.isNaN(targetMs)) return { countdown: 'Chu kỳ 3 ngày', deadlineLabel: '' };
+
+  const deadlineDate = new Date(targetMs);
+  const deadlineLabel = new Intl.DateTimeFormat('vi-VN', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    hour: '2-digit',
+    minute: '2-digit',
+    day: '2-digit',
+    month: '2-digit',
+  }).format(deadlineDate);
+
+  const diffMs = targetMs - Date.now();
+  if (diffMs <= 0) {
+    return { countdown: 'Đã đến giờ kiểm tra', deadlineLabel };
+  }
+  const totalMinutes = Math.floor(diffMs / 60000);
+  const days = Math.floor(totalMinutes / (60 * 24));
+  const hours = Math.floor((totalMinutes % (60 * 24)) / 60);
+  const mins = totalMinutes % 60;
+  if (days > 0) {
+    return { countdown: `Còn ${days} ngày ${hours} giờ`, deadlineLabel };
+  }
+  return { countdown: `Còn ${hours} giờ ${mins} phút`, deadlineLabel };
 }
 
 export const TodayView: React.FC<TodayViewProps> = ({
@@ -31,6 +64,8 @@ export const TodayView: React.FC<TodayViewProps> = ({
   sessions,
   storageMode,
   onStartDailySession,
+  onStartSprintSession,
+  onOpenSprintBank,
   onNavigate,
   onGoogleSignIn,
 }) => {
@@ -41,6 +76,18 @@ export const TodayView: React.FC<TodayViewProps> = ({
   const newCount = words.filter((w) => w.status === 'new').length;
   const total = Math.max(1, words.length);
   const reviewTarget = Math.min(profile.dailyGoal || 5, dueWords.length || words.length);
+
+  const sprintWords = getSprintWordsFromBank(words);
+  const sprintTotal = IDV_ACTIVE_SPRINT.words.length;
+  const sprintPracticed = sprintWords.filter((w) => w.status !== 'new').length;
+  const sprintReady = sprintWords.filter(
+    (w) => w.status === 'reflex_ready' || w.status === 'mastered_in_speech'
+  ).length;
+  const sprintLeech = sprintWords.filter((w) => isLeechWord(w.id)).length;
+  const sprintPercent = sprintTotal > 0 ? Math.round((sprintPracticed / sprintTotal) * 100) : 0;
+  const { countdown: sprintCountdown, deadlineLabel: sprintDeadlineLabel } = formatSprintCountdown(
+    IDV_ACTIVE_SPRINT.deadlineIso
+  );
 
   return (
     <div className="space-y-7 animate-fade-up">
@@ -106,6 +153,68 @@ export const TodayView: React.FC<TodayViewProps> = ({
             <span>Start Today&apos;s Session</span>
             <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5" />
           </button>
+        </div>
+      </section>
+
+      {/* Active 3-Day Sprint Card (IELTS Duong Vu) */}
+      <section className="surface-card border border-indigo-200/80 bg-gradient-to-br from-indigo-50/80 via-white to-violet-50/50 p-5 sm:p-6 space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="space-y-2 max-w-2xl">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-indigo-600 text-white">
+                <Target className="w-3 h-3" />
+                {IDV_ACTIVE_SPRINT.classCode} · Buổi {IDV_ACTIVE_SPRINT.sessionNumber} · Thi định kỳ 3 ngày
+              </span>
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800">
+                <CalendarClock className="w-3 h-3" />
+                {sprintCountdown}
+                {sprintDeadlineLabel ? ` (Hạn ${sprintDeadlineLabel})` : ''}
+              </span>
+            </div>
+            <h3 className="text-lg sm:text-xl font-extrabold text-slate-900">
+              {IDV_ACTIVE_SPRINT.title}{' '}
+              <span className="font-mono text-indigo-600">({sprintTotal} từ)</span>
+            </h3>
+            <div className="flex flex-wrap items-center gap-3 text-xs font-semibold text-slate-600">
+              <span>
+                Đã ôn: <strong className="font-mono text-indigo-700">{sprintPracticed}/{sprintTotal}</strong>
+              </span>
+              <span className="text-slate-300">·</span>
+              <span>
+                Phản xạ/Thành thạo: <strong className="font-mono text-emerald-700">{sprintReady}</strong>
+              </span>
+              <span className="text-slate-300">·</span>
+              <span>
+                Hay quên: <strong className="font-mono text-rose-700">{sprintLeech}</strong>
+              </span>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={onStartSprintSession}
+              disabled={sprintWords.length === 0}
+              className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs sm:text-sm font-bold shadow-sm transition whitespace-nowrap"
+            >
+              <Play className="w-3.5 h-3.5 fill-white" />
+              Ôn ngay {sprintTotal} từ này (4 bước)
+            </button>
+            <button
+              type="button"
+              onClick={onOpenSprintBank}
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-3 rounded-xl bg-white border border-indigo-200 hover:bg-indigo-50 text-indigo-700 text-xs sm:text-sm font-semibold transition whitespace-nowrap"
+            >
+              Xem danh sách {sprintTotal} từ
+            </button>
+          </div>
+        </div>
+
+        <div className="h-2 rounded-full bg-indigo-100 overflow-hidden">
+          <div
+            className="h-full bg-indigo-600 transition-all duration-300"
+            style={{ width: `${sprintPercent}%` }}
+          />
         </div>
       </section>
 

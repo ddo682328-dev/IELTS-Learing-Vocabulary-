@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { StudySession, TabId, ToastMessage, UserProfile, VocabWord } from './types';
 import {
@@ -17,6 +17,11 @@ import {
   testFirestoreConnection,
 } from './services/storage';
 import { createIdvL86Words } from './data/idvL86Words';
+import {
+  createIdvSprintWords,
+  getSprintWordsFromBank,
+  IDV_ACTIVE_SPRINT,
+} from './data/idvSprint';
 import { computeUpdatedStreak, getTodayDateString } from './utils/srs';
 import { Layout } from './components/Layout';
 import { TodayView } from './components/TodayView';
@@ -32,6 +37,10 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<TabId>('today');
   const [inDailyLoop, setInDailyLoop] = useState(false);
+  const [dailyFocusSprint, setDailyFocusSprint] = useState(false);
+  const [vocabInitialFilter, setVocabInitialFilter] = useState<'all' | 'sprint' | undefined>(
+    undefined
+  );
 
   const [storageMode, setStorageMode] = useState<'firebase' | 'local'>('local');
   const [connectionState, setConnectionState] = useState<'connected' | 'offline'>('connected');
@@ -264,15 +273,24 @@ export default function App() {
     [profile, storageMode, pushToast]
   );
 
+  const sprintWords = useMemo(() => getSprintWordsFromBank(words), [words]);
+
   const handleSyncIdvWords = useCallback(
     async (silent = false) => {
       if (!profile) return 0;
       const currentWords = wordsRef.current;
       const existingIds = new Set(currentWords.map((w) => w.id));
       const existingTerms = new Set(currentWords.map((w) => w.term.trim().toLowerCase()));
-      const candidates = createIdvL86Words().filter(
-        (w) => !existingIds.has(w.id) && !existingTerms.has(w.term.trim().toLowerCase())
-      );
+      const mergedPool = [...createIdvSprintWords(), ...createIdvL86Words()];
+      const seenCandidateTerms = new Set<string>();
+      const candidates = mergedPool.filter((w) => {
+        const key = w.term.trim().toLowerCase();
+        if (existingIds.has(w.id) || existingTerms.has(key) || seenCandidateTerms.has(key)) {
+          return false;
+        }
+        seenCandidateTerms.add(key);
+        return true;
+      });
 
       if (candidates.length === 0) {
         if (!silent) {
@@ -305,8 +323,14 @@ export default function App() {
     if (autoSyncedUidRef.current === syncKey) return;
     autoSyncedUidRef.current = syncKey;
 
-    const hasIdvWords = wordsRef.current.some((w) => w.topic === 'IDV-L86' || w.id.startsWith('idv-l86-'));
-    if (!hasIdvWords) {
+    const currentTerms = new Set(wordsRef.current.map((w) => w.term.trim().toLowerCase()));
+    const hasIdvWords = wordsRef.current.some(
+      (w) => w.topic === 'IDV-L86' || w.id.startsWith('idv-l86-')
+    );
+    const missingSprintWords = IDV_ACTIVE_SPRINT.words.some(
+      (w) => !currentTerms.has(w.term.trim().toLowerCase())
+    );
+    if (!hasIdvWords || missingSprintWords) {
       void handleSyncIdvWords(true);
     }
   }, [loading, profile, storageMode, handleSyncIdvWords]);
@@ -429,6 +453,8 @@ export default function App() {
         activeTab={activeTab}
         onChangeTab={(tab) => {
           setInDailyLoop(false);
+          setDailyFocusSprint(false);
+          setVocabInitialFilter(undefined);
           setActiveTab(tab);
         }}
         profile={profile}
@@ -442,10 +468,17 @@ export default function App() {
           <DailySessionFlow
             words={words}
             dailyGoal={profile.dailyGoal}
+            focusWords={dailyFocusSprint ? sprintWords : undefined}
+            focusLabel={
+              dailyFocusSprint
+                ? `Ôn thi 3 ngày · Buổi ${IDV_ACTIVE_SPRINT.sessionNumber}: ${IDV_ACTIVE_SPRINT.title} (${sprintWords.length} từ)`
+                : undefined
+            }
             onWordUpdated={handleUpdateWord}
             onFinishDailySession={recordSessionAndStreak}
             onClose={() => {
               setInDailyLoop(false);
+              setDailyFocusSprint(false);
               setActiveTab('today');
             }}
           />
@@ -457,7 +490,18 @@ export default function App() {
                 words={words}
                 sessions={sessions}
                 storageMode={storageMode}
-                onStartDailySession={() => setInDailyLoop(true)}
+                onStartDailySession={() => {
+                  setDailyFocusSprint(false);
+                  setInDailyLoop(true);
+                }}
+                onStartSprintSession={() => {
+                  setDailyFocusSprint(true);
+                  setInDailyLoop(true);
+                }}
+                onOpenSprintBank={() => {
+                  setVocabInitialFilter('sprint');
+                  setActiveTab('vocab');
+                }}
                 onNavigate={setActiveTab}
                 onGoogleSignIn={handleGoogleSignIn}
               />
@@ -466,6 +510,7 @@ export default function App() {
             {activeTab === 'vocab' && (
               <VocabBankView
                 words={words}
+                initialStatusFilter={vocabInitialFilter}
                 onSaveWord={handleSaveWord}
                 onDeleteWord={handleDeleteWord}
                 onSyncIdvWords={() => handleSyncIdvWords(false)}

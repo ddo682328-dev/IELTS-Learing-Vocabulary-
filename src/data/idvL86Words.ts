@@ -2508,7 +2508,7 @@ export const IDV_L86_WORD_SEEDS: IdvWordSeed[] = [
     "id": "idv-l86-54208fc979",
     "term": "ambiguous",
     "collocation": "ambiguous message",
-    "meaningVi": "a\tmơ hồ, không rõ ràng",
+    "meaningVi": "(a) mơ hồ, không rõ ràng",
     "exampleEn": "His instructions were rather ambiguous.",
     "memoryTip": "[IDV-L86] Ambiguous phát âm giống 'ờ, mập mờ' -> không rõ ràng.",
     "topic": "General"
@@ -2517,7 +2517,7 @@ export const IDV_L86_WORD_SEEDS: IdvWordSeed[] = [
     "id": "idv-l86-316ccf0d7f",
     "term": "ambition",
     "collocation": "high ambition",
-    "meaningVi": "n\thoài bão, khát vọng",
+    "meaningVi": "(n) hoài bão, khát vọng",
     "exampleEn": "She has great ambition to become a manager.",
     "memoryTip": "[IDV-L86] Người có ambition luôn có hoài bão lớn trong sự nghiệp.",
     "topic": "Work"
@@ -2526,7 +2526,7 @@ export const IDV_L86_WORD_SEEDS: IdvWordSeed[] = [
     "id": "idv-l86-ee82df3542",
     "term": "amend",
     "collocation": "amend a law",
-    "meaningVi": "v\tsửa đổi, bổ sung",
+    "meaningVi": "(v) sửa đổi, bổ sung",
     "exampleEn": "The government decided to amend the rule.",
     "memoryTip": "[IDV-L86] Amend giống 'a mend' (vá lại) -> sửa đổi, bổ sung.",
     "topic": "General"
@@ -2535,7 +2535,7 @@ export const IDV_L86_WORD_SEEDS: IdvWordSeed[] = [
     "id": "idv-l86-f8d9b3dd32",
     "term": "analogy",
     "collocation": "draw an analogy",
-    "meaningVi": "n\tsự tương tự, phép so sánh",
+    "meaningVi": "(n) sự tương tự, phép so sánh",
     "exampleEn": "He drew an analogy between life and a journey.",
     "memoryTip": "[IDV-L86] Analogy liên quan đến analyze sự tương tự giữa hai vật.",
     "topic": "Education"
@@ -2544,7 +2544,7 @@ export const IDV_L86_WORD_SEEDS: IdvWordSeed[] = [
     "id": "idv-l86-a8a74a7446",
     "term": "analyse",
     "collocation": "analyse data",
-    "meaningVi": "v\tphân tích, mổ xẻ",
+    "meaningVi": "(v) phân tích, mổ xẻ",
     "exampleEn": "We need to analyse the survey results carefully.",
     "memoryTip": "[IDV-L86] Phân tích số liệu (data) là bước quan trọng khi viết bài.",
     "topic": "Education"
@@ -2553,7 +2553,7 @@ export const IDV_L86_WORD_SEEDS: IdvWordSeed[] = [
     "id": "idv-l86-c49d557f38",
     "term": "annual",
     "collocation": "annual report",
-    "meaningVi": "a\thàng năm",
+    "meaningVi": "(a) hàng năm",
     "exampleEn": "The company releases its annual report in March.",
     "memoryTip": "[IDV-L86] Annual gắn liền với năm, diễn ra mỗi năm một lần.",
     "topic": "General"
@@ -2562,7 +2562,7 @@ export const IDV_L86_WORD_SEEDS: IdvWordSeed[] = [
     "id": "idv-l86-2ca4d0bdb3",
     "term": "anticipate",
     "collocation": "anticipate a problem",
-    "meaningVi": "v\tdự đoán, lường trước",
+    "meaningVi": "(v) dự đoán, lường trước",
     "exampleEn": "We did not anticipate such a heavy traffic.",
     "memoryTip": "[IDV-L86] Anticipate là đón đầu, dự đoán trước tình huống.",
     "topic": "General"
@@ -2571,7 +2571,7 @@ export const IDV_L86_WORD_SEEDS: IdvWordSeed[] = [
     "id": "idv-l86-83c6796c3d",
     "term": "apparent",
     "collocation": "become apparent",
-    "meaningVi": "a\trõ ràng, hiển nhiên",
+    "meaningVi": "(a) rõ ràng, hiển nhiên",
     "exampleEn": "It soon became apparent that she was right.",
     "memoryTip": "[IDV-L86] Apparent đồng nghĩa với clear, rõ ràng, hiển nhiên.",
     "topic": "General"
@@ -2580,7 +2580,7 @@ export const IDV_L86_WORD_SEEDS: IdvWordSeed[] = [
     "id": "idv-l86-b0b8dfb3df",
     "term": "append",
     "collocation": "append a document",
-    "meaningVi": "v\tgắn vào, thêm vào",
+    "meaningVi": "(v) gắn vào, thêm vào",
     "exampleEn": "Please append your signature to the contract.",
     "memoryTip": "[IDV-L86] Append giống 'add' -> gắn thêm phần phụ lục vào cuối.",
     "topic": "General"
@@ -2589,7 +2589,7 @@ export const IDV_L86_WORD_SEEDS: IdvWordSeed[] = [
     "id": "idv-l86-4f7f3fccc4",
     "term": "appreciate",
     "collocation": "greatly appreciate",
-    "meaningVi": "v\tđánh giá cao, trân trọng",
+    "meaningVi": "(v) đánh giá cao, trân trọng",
     "exampleEn": "I really appreciate your kind help.",
     "memoryTip": "[IDV-L86] Appreciate vừa là đánh giá cao vừa là trân trọng.",
     "topic": "Social"
@@ -2598,7 +2598,7 @@ export const IDV_L86_WORD_SEEDS: IdvWordSeed[] = [
     "id": "idv-l86-823fe41f96",
     "term": "appropriate",
     "collocation": "appropriate attire",
-    "meaningVi": "a\tthích hợp, phù hợp",
+    "meaningVi": "(a) thích hợp, phù hợp",
     "exampleEn": "Please wear appropriate clothes for the interview.",
     "memoryTip": "[IDV-L86] Appropriate là phù hợp với hoàn cảnh.",
     "topic": "General"
@@ -2607,7 +2607,7 @@ export const IDV_L86_WORD_SEEDS: IdvWordSeed[] = [
     "id": "idv-l86-4f6b5fee83",
     "term": "approximate",
     "collocation": "approximate cost",
-    "meaningVi": "a, v\txấp xỉ, ước tính",
+    "meaningVi": "(a, v) xấp xỉ, ước tính",
     "exampleEn": "The approximate cost of the repair is $50.",
     "memoryTip": "[IDV-L86] Approximate gần giống proportion -> con số ước tính xấp xỉ.",
     "topic": "General"
@@ -2616,7 +2616,7 @@ export const IDV_L86_WORD_SEEDS: IdvWordSeed[] = [
     "id": "idv-l86-a52e48ae5d",
     "term": "arbitrary",
     "collocation": "arbitrary decision",
-    "meaningVi": "a\ttùy tiện, ngẫu nhiên",
+    "meaningVi": "(a) tùy tiện, ngẫu nhiên",
     "exampleEn": "The selection process seemed completely arbitrary.",
     "memoryTip": "[IDV-L86] Arbitrary nghe như 'ái, bị trí' -> quyết định tùy tiện.",
     "topic": "General"
@@ -2625,7 +2625,7 @@ export const IDV_L86_WORD_SEEDS: IdvWordSeed[] = [
     "id": "idv-l86-75e42dca53",
     "term": "area",
     "collocation": "remote area",
-    "meaningVi": "n\tkhu vực, lĩnh vực",
+    "meaningVi": "(n) khu vực, lĩnh vực",
     "exampleEn": "They live in a quiet residential area.",
     "memoryTip": "[IDV-L86] Area là khu vực hoặc một lĩnh vực nghiên cứu.",
     "topic": "General"
@@ -2634,7 +2634,7 @@ export const IDV_L86_WORD_SEEDS: IdvWordSeed[] = [
     "id": "idv-l86-5a64615a90",
     "term": "aspect",
     "collocation": "every aspect",
-    "meaningVi": "n\tkhía cạnh",
+    "meaningVi": "(n) khía cạnh",
     "exampleEn": "We must consider every aspect of the plan.",
     "memoryTip": "[IDV-L86] Aspect là một khía cạnh của vấn đề.",
     "topic": "General"
@@ -2643,7 +2643,7 @@ export const IDV_L86_WORD_SEEDS: IdvWordSeed[] = [
     "id": "idv-l86-a0e9cd8688",
     "term": "aspire",
     "collocation": "aspire to succeed",
-    "meaningVi": "v\tkhao khát, mong muốn",
+    "meaningVi": "(v) khao khát, mong muốn",
     "exampleEn": "Many young people aspire to become leaders.",
     "memoryTip": "[IDV-L86] Aspire có âm đuôi như inspire, luôn khao khát vươn lên.",
     "topic": "Education"
@@ -2652,7 +2652,7 @@ export const IDV_L86_WORD_SEEDS: IdvWordSeed[] = [
     "id": "idv-l86-1712b75732",
     "term": "assemble",
     "collocation": "assemble a device",
-    "meaningVi": "v\ttập hợp, lắp ráp",
+    "meaningVi": "(v) tập hợp, lắp ráp",
     "exampleEn": "Workers assemble computers in the factory.",
     "memoryTip": "[IDV-L86] Assemble (lắp ráp) khác với collect (thu thập).",
     "topic": "Tech"
@@ -2661,7 +2661,7 @@ export const IDV_L86_WORD_SEEDS: IdvWordSeed[] = [
     "id": "idv-l86-cfc533f406",
     "term": "assess",
     "collocation": "assess the impact",
-    "meaningVi": "v\tđánh giá",
+    "meaningVi": "(v) đánh giá",
     "exampleEn": "Tests are used to assess student progress.",
     "memoryTip": "[IDV-L86] Assess nghĩa là đánh giá năng lực hoặc tác động.",
     "topic": "Education"
@@ -2670,7 +2670,7 @@ export const IDV_L86_WORD_SEEDS: IdvWordSeed[] = [
     "id": "idv-l86-68f4022286",
     "term": "assert",
     "collocation": "assert authority",
-    "meaningVi": "v\tkhẳng định, quả quyết",
+    "meaningVi": "(v) khẳng định, quả quyết",
     "exampleEn": "He tried to assert his control over the team.",
     "memoryTip": "[IDV-L86] Assert là quả quyết, khẳng định mạnh mẽ quyền lực.",
     "topic": "General"
@@ -2679,7 +2679,7 @@ export const IDV_L86_WORD_SEEDS: IdvWordSeed[] = [
     "id": "idv-l86-feba6043ff",
     "term": "assign",
     "collocation": "assign a task",
-    "meaningVi": "v\tgiao nhiệm vụ",
+    "meaningVi": "(v) giao nhiệm vụ",
     "exampleEn": "The teacher will assign homework tomorrow.",
     "memoryTip": "[IDV-L86] Assign giống 'sign' (ký nhận việc) -> giao nhiệm vụ.",
     "topic": "Work"
@@ -2688,7 +2688,7 @@ export const IDV_L86_WORD_SEEDS: IdvWordSeed[] = [
     "id": "idv-l86-d7756ad131",
     "term": "assist",
     "collocation": "assist someone with",
-    "meaningVi": "v\thỗ trợ, giúp đỡ",
+    "meaningVi": "(v) hỗ trợ, giúp đỡ",
     "exampleEn": "Can you assist me with this heavy bag?",
     "memoryTip": "[IDV-L86] Assist bằng nghĩa với help nhưng trang trọng hơn.",
     "topic": "Social"
@@ -2697,7 +2697,7 @@ export const IDV_L86_WORD_SEEDS: IdvWordSeed[] = [
     "id": "idv-l86-5fb91d98ba",
     "term": "assume",
     "collocation": "assume that",
-    "meaningVi": "v\tgiả định, cho rằng",
+    "meaningVi": "(v) giả định, cho rằng",
     "exampleEn": "Many people assume that city life is stressful.",
     "memoryTip": "[IDV-L86] Assume là giả định, cho rằng điều gì là đúng.",
     "topic": "Education"
@@ -2706,7 +2706,7 @@ export const IDV_L86_WORD_SEEDS: IdvWordSeed[] = [
     "id": "idv-l86-fbaa55951c",
     "term": "assure",
     "collocation": "assure someone",
-    "meaningVi": "v\tđảm bảo, cam đoan",
+    "meaningVi": "(v) đảm bảo, cam đoan",
     "exampleEn": "I can assure you that the project is safe.",
     "memoryTip": "[IDV-L86] Assure là trấn an, cam đoan với ai đó.",
     "topic": "General"
