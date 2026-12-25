@@ -69,6 +69,6 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add src/data/idvSprint.ts src/data/idvL86Words.ts
-          LESSON_TITLE=$(python3 -c 'import re,json; s=open("src/data/idvSprint.ts",encoding="utf-8").read(); m=json.loads(re.search(r"export const IDV_ACTIVE_SPRINT: IdvSprintMeta = (\{.*?\});\n\nconst",s,re.S).group(1)); print(f"Lesson {m[\"sessionNumber\"]} - {m[\"title\"]} ({len(m[\"words\"])} words)")')
+          LESSON_TITLE=$(python3 -c "import json,re; s=open('src/data/idvSprint.ts',encoding='utf-8').read(); m=json.loads(re.search(r'export const IDV_ACTIVE_SPRINT: IdvSprintMeta = (\{.*?\});\n\nconst',s,re.S).group(1)); print('Lesson ' + str(m['sessionNumber']) + ' - ' + m['title'] + ' (' + str(len(m['words'])) + ' words)')")
           git commit -m "chore(sprint): auto-sync $LESSON_TITLE"
           git push origin HEAD:main
