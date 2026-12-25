@@ -13,65 +13,28 @@ export interface IdvSprintMeta {
 
 export const IDV_ACTIVE_SPRINT: IdvSprintMeta = {
   "classCode": "IDV-L86",
-  "sessionNumber": 9,
-  "exerciseId": "vocab-1793951871726-ysinmm",
-  "title": "570 academic words list 2",
-  "deadlineIso": "2026-12-25T12:00:00.000Z",
-  "syncedAtIso": "2026-12-24T13:13:56.095688Z",
+  "sessionNumber": 10,
+  "exerciseId": "vocab-rootwords-1795512883687-q0islc",
+  "title": "2. Gốc từ: ann / enn, anthrop, aqu / hydr",
+  "deadlineIso": "2026-12-29T12:00:00.000Z",
   "words": [
     {
-      "id": "idv-l86-90b3148326",
-      "term": "alternative",
-      "collocation": "alternative solution",
-      "meaningVi": "thay thế; phương án khác",
-      "exampleEn": "We must find an alternative solution quickly.",
-      "memoryTip": "[IDV-L86] Alternative: Phương án thay thế.",
+      "id": "idv-l86-08fe65e223",
+      "term": "perennial",
+      "collocation": "perennial plant",
+      "meaningVi": "quanh năm, vĩnh cửu; cây lâu năm",
+      "exampleEn": "Roses are a popular perennial plant in many gardens.",
+      "memoryTip": "[IDV-L86] Nhớ từ 'per' (xuyên suốt) + 'annual' (năm) = quanh năm.",
+      "topic": "Environment"
+    },
+    {
+      "id": "idv-l86-151cd5e4ec",
+      "term": "millennium",
+      "collocation": "new millennium",
+      "meaningVi": "thiên niên kỷ",
+      "exampleEn": "The new millennium brought rapid technological changes.",
+      "memoryTip": "[IDV-L86] Milli (nghìn) + annum (năm) = một nghìn năm.",
       "topic": "General"
-    },
-    {
-      "id": "idv-l86-54208fc979",
-      "term": "ambiguous",
-      "collocation": "ambiguous message",
-      "meaningVi": "(a) mơ hồ, không rõ ràng",
-      "exampleEn": "His instructions were rather ambiguous.",
-      "memoryTip": "[IDV-L86] Ambiguous phát âm giống 'ờ, mập mờ' -> không rõ ràng.",
-      "topic": "General"
-    },
-    {
-      "id": "idv-l86-316ccf0d7f",
-      "term": "ambition",
-      "collocation": "high ambition",
-      "meaningVi": "(n) hoài bão, khát vọng",
-      "exampleEn": "She has great ambition to become a manager.",
-      "memoryTip": "[IDV-L86] Người có ambition luôn có hoài bão lớn trong sự nghiệp.",
-      "topic": "Work"
-    },
-    {
-      "id": "idv-l86-ee82df3542",
-      "term": "amend",
-      "collocation": "amend a law",
-      "meaningVi": "(v) sửa đổi, bổ sung",
-      "exampleEn": "The government decided to amend the rule.",
-      "memoryTip": "[IDV-L86] Amend giống 'a mend' (vá lại) -> sửa đổi, bổ sung.",
-      "topic": "General"
-    },
-    {
-      "id": "idv-l86-f8d9b3dd32",
-      "term": "analogy",
-      "collocation": "draw an analogy",
-      "meaningVi": "(n) sự tương tự, phép so sánh",
-      "exampleEn": "He drew an analogy between life and a journey.",
-      "memoryTip": "[IDV-L86] Analogy liên quan đến analyze sự tương tự giữa hai vật.",
-      "topic": "Education"
-    },
-    {
-      "id": "idv-l86-a8a74a7446",
-      "term": "analyse",
-      "collocation": "analyse data",
-      "meaningVi": "(v) phân tích, mổ xẻ",
-      "exampleEn": "We need to analyse the survey results carefully.",
-      "memoryTip": "[IDV-L86] Phân tích số liệu (data) là bước quan trọng khi viết bài.",
-      "topic": "Education"
     },
     {
       "id": "idv-l86-c49d557f38",
@@ -83,168 +46,169 @@ export const IDV_ACTIVE_SPRINT: IdvSprintMeta = {
       "topic": "General"
     },
     {
-      "id": "idv-l86-2ca4d0bdb3",
-      "term": "anticipate",
-      "collocation": "anticipate a problem",
-      "meaningVi": "(v) dự đoán, lường trước",
-      "exampleEn": "We did not anticipate such a heavy traffic.",
-      "memoryTip": "[IDV-L86] Anticipate là đón đầu, dự đoán trước tình huống.",
-      "topic": "General"
-    },
-    {
-      "id": "idv-l86-83c6796c3d",
-      "term": "apparent",
-      "collocation": "become apparent",
-      "meaningVi": "(a) rõ ràng, hiển nhiên",
-      "exampleEn": "It soon became apparent that she was right.",
-      "memoryTip": "[IDV-L86] Apparent đồng nghĩa với clear, rõ ràng, hiển nhiên.",
-      "topic": "General"
-    },
-    {
-      "id": "idv-l86-b0b8dfb3df",
-      "term": "append",
-      "collocation": "append a document",
-      "meaningVi": "(v) gắn vào, thêm vào",
-      "exampleEn": "Please append your signature to the contract.",
-      "memoryTip": "[IDV-L86] Append giống 'add' -> gắn thêm phần phụ lục vào cuối.",
-      "topic": "General"
-    },
-    {
-      "id": "idv-l86-4f7f3fccc4",
-      "term": "appreciate",
-      "collocation": "greatly appreciate",
-      "meaningVi": "(v) đánh giá cao, trân trọng",
-      "exampleEn": "I really appreciate your kind help.",
-      "memoryTip": "[IDV-L86] Appreciate vừa là đánh giá cao vừa là trân trọng.",
+      "id": "idv-l86-ba32b53fc2",
+      "term": "anniversary",
+      "collocation": "wedding anniversary",
+      "meaningVi": "lễ kỷ niệm",
+      "exampleEn": "They celebrated their tenth wedding anniversary yesterday.",
+      "memoryTip": "[IDV-L86] Gốc 'anniv' liên quan đến năm và ngày kỷ niệm.",
       "topic": "Social"
     },
     {
-      "id": "idv-l86-5f778e2400",
-      "term": "approach",
-      "collocation": "new approach",
-      "meaningVi": "cách tiếp cận",
-      "exampleEn": "We need a new approach to solve this problem.",
-      "memoryTip": "[IDV-L86] Cách tiếp cận vấn đề từ một góc nhìn mới.",
-      "topic": "Education"
-    },
-    {
-      "id": "idv-l86-823fe41f96",
-      "term": "appropriate",
-      "collocation": "appropriate attire",
-      "meaningVi": "(a) thích hợp, phù hợp",
-      "exampleEn": "Please wear appropriate clothes for the interview.",
-      "memoryTip": "[IDV-L86] Appropriate là phù hợp với hoàn cảnh.",
+      "id": "idv-l86-d64de429a8",
+      "term": "centennial",
+      "collocation": "centennial celebration",
+      "meaningVi": "kỷ niệm 100 năm",
+      "exampleEn": "The city held a grand centennial celebration.",
+      "memoryTip": "[IDV-L86] Cent (trăm) + annual (năm) = tròn 100 năm.",
       "topic": "General"
     },
     {
-      "id": "idv-l86-4f6b5fee83",
-      "term": "approximate",
-      "collocation": "approximate cost",
-      "meaningVi": "(a, v) xấp xỉ, ước tính",
-      "exampleEn": "The approximate cost of the repair is $50.",
-      "memoryTip": "[IDV-L86] Approximate gần giống proportion -> con số ước tính xấp xỉ.",
-      "topic": "General"
-    },
-    {
-      "id": "idv-l86-a52e48ae5d",
-      "term": "arbitrary",
-      "collocation": "arbitrary decision",
-      "meaningVi": "(a) tùy tiện, ngẫu nhiên",
-      "exampleEn": "The selection process seemed completely arbitrary.",
-      "memoryTip": "[IDV-L86] Arbitrary nghe như 'ái, bị trí' -> quyết định tùy tiện.",
-      "topic": "General"
-    },
-    {
-      "id": "idv-l86-75e42dca53",
-      "term": "area",
-      "collocation": "remote area",
-      "meaningVi": "(n) khu vực, lĩnh vực",
-      "exampleEn": "They live in a quiet residential area.",
-      "memoryTip": "[IDV-L86] Area là khu vực hoặc một lĩnh vực nghiên cứu.",
-      "topic": "General"
-    },
-    {
-      "id": "idv-l86-5a64615a90",
-      "term": "aspect",
-      "collocation": "every aspect",
-      "meaningVi": "(n) khía cạnh",
-      "exampleEn": "We must consider every aspect of the plan.",
-      "memoryTip": "[IDV-L86] Aspect là một khía cạnh của vấn đề.",
-      "topic": "General"
-    },
-    {
-      "id": "idv-l86-a0e9cd8688",
-      "term": "aspire",
-      "collocation": "aspire to succeed",
-      "meaningVi": "(v) khao khát, mong muốn",
-      "exampleEn": "Many young people aspire to become leaders.",
-      "memoryTip": "[IDV-L86] Aspire có âm đuôi như inspire, luôn khao khát vươn lên.",
-      "topic": "Education"
-    },
-    {
-      "id": "idv-l86-1712b75732",
-      "term": "assemble",
-      "collocation": "assemble a device",
-      "meaningVi": "(v) tập hợp, lắp ráp",
-      "exampleEn": "Workers assemble computers in the factory.",
-      "memoryTip": "[IDV-L86] Assemble (lắp ráp) khác với collect (thu thập).",
-      "topic": "Tech"
-    },
-    {
-      "id": "idv-l86-cfc533f406",
-      "term": "assess",
-      "collocation": "assess the impact",
-      "meaningVi": "(v) đánh giá",
-      "exampleEn": "Tests are used to assess student progress.",
-      "memoryTip": "[IDV-L86] Assess nghĩa là đánh giá năng lực hoặc tác động.",
-      "topic": "Education"
-    },
-    {
-      "id": "idv-l86-68f4022286",
-      "term": "assert",
-      "collocation": "assert authority",
-      "meaningVi": "(v) khẳng định, quả quyết",
-      "exampleEn": "He tried to assert his control over the team.",
-      "memoryTip": "[IDV-L86] Assert là quả quyết, khẳng định mạnh mẽ quyền lực.",
-      "topic": "General"
-    },
-    {
-      "id": "idv-l86-feba6043ff",
-      "term": "assign",
-      "collocation": "assign a task",
-      "meaningVi": "(v) giao nhiệm vụ",
-      "exampleEn": "The teacher will assign homework tomorrow.",
-      "memoryTip": "[IDV-L86] Assign giống 'sign' (ký nhận việc) -> giao nhiệm vụ.",
+      "id": "idv-l86-2b8851f69e",
+      "term": "annuity",
+      "collocation": "annual annuity",
+      "meaningVi": "tiền trợ cấp/niên kim hằng năm",
+      "exampleEn": "He receives a fixed annuity after his retirement.",
+      "memoryTip": "[IDV-L86] Tiền nhận được hàng năm (annual).",
       "topic": "Work"
     },
     {
-      "id": "idv-l86-d7756ad131",
-      "term": "assist",
-      "collocation": "assist someone with",
-      "meaningVi": "(v) hỗ trợ, giúp đỡ",
-      "exampleEn": "Can you assist me with this heavy bag?",
-      "memoryTip": "[IDV-L86] Assist bằng nghĩa với help nhưng trang trọng hơn.",
-      "topic": "Social"
+      "id": "idv-l86-5824ad4157",
+      "term": "biannual",
+      "collocation": "biannual meeting",
+      "meaningVi": "nửa năm một lần",
+      "exampleEn": "The company holds a biannual meeting every six months.",
+      "memoryTip": "[IDV-L86] Bi (hai lần) trong một năm (annual).",
+      "topic": "General"
     },
     {
-      "id": "idv-l86-5fb91d98ba",
-      "term": "assume",
-      "collocation": "assume that",
-      "meaningVi": "(v) giả định, cho rằng",
-      "exampleEn": "Many people assume that city life is stressful.",
-      "memoryTip": "[IDV-L86] Assume là giả định, cho rằng điều gì là đúng.",
+      "id": "idv-l86-ad40438279",
+      "term": "anthropology",
+      "collocation": "study anthropology",
+      "meaningVi": "nhân chủng học",
+      "exampleEn": "She decided to study anthropology at university.",
+      "memoryTip": "[IDV-L86] Anthropo (con người) + logy (nghiên cứu).",
       "topic": "Education"
     },
     {
-      "id": "idv-l86-fbaa55951c",
-      "term": "assure",
-      "collocation": "assure someone",
-      "meaningVi": "(v) đảm bảo, cam đoan",
-      "exampleEn": "I can assure you that the project is safe.",
-      "memoryTip": "[IDV-L86] Assure là trấn an, cam đoan với ai đó.",
-      "topic": "General"
+      "id": "idv-l86-c07f1d9e1e",
+      "term": "philanthropy",
+      "collocation": "engage in philanthropy",
+      "meaningVi": "hoạt động từ thiện",
+      "exampleEn": "The billionaire is well known for his philanthropy.",
+      "memoryTip": "[IDV-L86] Phil (yêu) + anthropo (con người) = yêu loài người, từ thiện.",
+      "topic": "Social"
+    },
+    {
+      "id": "idv-l86-f901701329",
+      "term": "anthropogenic",
+      "collocation": "anthropogenic emissions",
+      "meaningVi": "do con người gây ra",
+      "exampleEn": "Anthropogenic emissions are the main cause of global warming.",
+      "memoryTip": "[IDV-L86] Do con người (anthropo) tạo ra (genic).",
+      "topic": "Environment"
+    },
+    {
+      "id": "idv-l86-9d4d37f608",
+      "term": "misanthrope",
+      "collocation": "live like a misanthrope",
+      "meaningVi": "người ghét loài người",
+      "exampleEn": "He became a misanthrope after being betrayed by friends.",
+      "memoryTip": "[IDV-L86] Mis (ghét) + anthropo (con người).",
+      "topic": "Social"
+    },
+    {
+      "id": "idv-l86-5db91b975a",
+      "term": "anthropocentric",
+      "collocation": "anthropocentric view",
+      "meaningVi": "lấy con người làm trung tâm",
+      "exampleEn": "We should move away from a purely anthropocentric view.",
+      "memoryTip": "[IDV-L86] Lấy con người (anthropo) làm trung tâm (centric).",
+      "topic": "Environment"
+    },
+    {
+      "id": "idv-l86-7c353c17d5",
+      "term": "philanthropic",
+      "collocation": "philanthropic organization",
+      "meaningVi": "mang tính từ thiện, nhân ái",
+      "exampleEn": "She works for a philanthropic organization helping the poor.",
+      "memoryTip": "[IDV-L86] Tính từ của philanthropy (lòng bác ái).",
+      "topic": "Social"
+    },
+    {
+      "id": "idv-l86-38eaf08bd6",
+      "term": "anthropological",
+      "collocation": "anthropological research",
+      "meaningVi": "thuộc nhân chủng học",
+      "exampleEn": "Anthropological research helps us understand ancient cultures.",
+      "memoryTip": "[IDV-L86] Tính từ của anthropology.",
+      "topic": "Education"
+    },
+    {
+      "id": "idv-l86-5f5424a2b2",
+      "term": "aquifer",
+      "collocation": "underground aquifer",
+      "meaningVi": "tầng ngậm nước",
+      "exampleEn": "The town relies heavily on an underground aquifer for water.",
+      "memoryTip": "[IDV-L86] Aqua (nước) + fer (chứa đựng).",
+      "topic": "Environment"
+    },
+    {
+      "id": "idv-l86-caa87f53e2",
+      "term": "dehydration",
+      "collocation": "suffer from dehydration",
+      "meaningVi": "sự mất nước",
+      "exampleEn": "Cyclists can suffer from dehydration in hot weather.",
+      "memoryTip": "[IDV-L86] Mất nước (de- + hydration).",
+      "topic": "Daily"
+    },
+    {
+      "id": "idv-l86-f80bfed675",
+      "term": "aquatic",
+      "collocation": "aquatic life",
+      "meaningVi": "(adj) dưới nước",
+      "exampleEn": "Pollution threatens aquatic life in the river.",
+      "memoryTip": "[IDV-L86] Aquatic liên quan đến nước (aqua).",
+      "topic": "Environment"
+    },
+    {
+      "id": "idv-l86-4cafcc9d1b",
+      "term": "hydroelectric",
+      "collocation": "hydroelectric power",
+      "meaningVi": "thủy điện",
+      "exampleEn": "Hydroelectric power is a renewable energy source.",
+      "memoryTip": "[IDV-L86] Hydro (nước) + electric (điện).",
+      "topic": "Environment"
+    },
+    {
+      "id": "idv-l86-653c5cc957",
+      "term": "hydroponics",
+      "collocation": "grow using hydroponics",
+      "meaningVi": "thủy canh",
+      "exampleEn": "They grow fresh vegetables using hydroponics indoors.",
+      "memoryTip": "[IDV-L86] Trồng cây bằng nước (hydro + ponics).",
+      "topic": "Environment"
+    },
+    {
+      "id": "idv-l86-a298420e0a",
+      "term": "aquaculture",
+      "collocation": "sustainable aquaculture",
+      "meaningVi": "nuôi trồng thủy sản",
+      "exampleEn": "Sustainable aquaculture helps protect wild fish stocks.",
+      "memoryTip": "[IDV-L86] Nuôi trồng (culture) thủy sản (aqua).",
+      "topic": "Environment"
+    },
+    {
+      "id": "idv-l86-4c88e163f4",
+      "term": "hydrological",
+      "collocation": "hydrological cycle",
+      "meaningVi": "thuộc thủy văn",
+      "exampleEn": "Rain is an important part of the hydrological cycle.",
+      "memoryTip": "[IDV-L86] Liên quan đến chu vòng nước (hydro + logical).",
+      "topic": "Environment"
     }
-  ]
+  ],
+  "syncedAtIso": "2026-12-25T14:32:21.390263Z"
 };
 
 const SPRINT_TERM_SET = new Set(
