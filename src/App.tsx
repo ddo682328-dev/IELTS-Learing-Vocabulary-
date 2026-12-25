@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { StudySession, TabId, ToastMessage, UserProfile, VocabWord } from './types';
 import {
@@ -16,7 +16,6 @@ import {
   subscribeCloudUserData,
   testFirestoreConnection,
 } from './services/storage';
-import { createIdvL86Words } from './data/idvL86Words';
 import {
   createIdvSprintWords,
   getSprintWordsFromBank,
@@ -25,15 +24,37 @@ import {
 import { computeUpdatedStreak, getTodayDateString } from './utils/srs';
 import { Layout } from './components/Layout';
 import { TodayView } from './components/TodayView';
-import { VocabBankView } from './components/VocabBankView';
-import { ReflexDrillView } from './components/ReflexDrillView';
-import { RoleplayView } from './components/RoleplayView';
-import { StatsView } from './components/StatsView';
-import { DailySessionFlow } from './components/DailySessionFlow';
 import { CelebrationBurst, CelebrationEvent } from './components/CelebrationBurst';
 import { ToastStack } from './components/ToastStack';
-import { StudyReminderModal } from './components/StudyReminderModal';
 import { analyzeForgettingRisk, checkAndFireScheduledReminder } from './utils/reminders';
+
+const VocabBankView = lazy(() =>
+  import('./components/VocabBankView').then((m) => ({ default: m.VocabBankView }))
+);
+const ReflexDrillView = lazy(() =>
+  import('./components/ReflexDrillView').then((m) => ({ default: m.ReflexDrillView }))
+);
+const RoleplayView = lazy(() =>
+  import('./components/RoleplayView').then((m) => ({ default: m.RoleplayView }))
+);
+const StatsView = lazy(() =>
+  import('./components/StatsView').then((m) => ({ default: m.StatsView }))
+);
+const DailySessionFlow = lazy(() =>
+  import('./components/DailySessionFlow').then((m) => ({ default: m.DailySessionFlow }))
+);
+const StudyReminderModal = lazy(() =>
+  import('./components/StudyReminderModal').then((m) => ({ default: m.StudyReminderModal }))
+);
+
+function TabLoadingFallback() {
+  return (
+    <div className="surface-card border border-slate-200/70 p-12 flex flex-col items-center justify-center gap-3 text-indigo-600">
+      <Loader2 className="w-6 h-6 animate-spin" />
+      <p className="text-xs font-semibold text-slate-500">Đang tải màn hình...</p>
+    </div>
+  );
+}
 
 export default function App() {
   const [loading, setLoading] = useState(true);
@@ -309,6 +330,7 @@ export default function App() {
       const currentWords = wordsRef.current;
       const existingIds = new Set(currentWords.map((w) => w.id));
       const existingTerms = new Set(currentWords.map((w) => w.term.trim().toLowerCase()));
+      const { createIdvL86Words } = await import('./data/idvL86Words');
       const mergedPool = [...createIdvSprintWords(), ...createIdvL86Words()];
       const seenCandidateTerms = new Set<string>();
       const candidates = mergedPool.filter((w) => {
@@ -495,23 +517,25 @@ export default function App() {
         onOpenReminders={() => setReminderModalOpen(true)}
       >
         {inDailyLoop ? (
-          <DailySessionFlow
-            words={words}
-            dailyGoal={profile.dailyGoal}
-            focusWords={dailyFocusSprint ? sprintWords : undefined}
-            focusLabel={
-              dailyFocusSprint
-                ? `Ôn thi 3 ngày · Buổi ${IDV_ACTIVE_SPRINT.sessionNumber}: ${IDV_ACTIVE_SPRINT.title} (${sprintWords.length} từ)`
-                : undefined
-            }
-            onWordUpdated={handleUpdateWord}
-            onFinishDailySession={recordSessionAndStreak}
-            onClose={() => {
-              setInDailyLoop(false);
-              setDailyFocusSprint(false);
-              setActiveTab('today');
-            }}
-          />
+          <Suspense fallback={<TabLoadingFallback />}>
+            <DailySessionFlow
+              words={words}
+              dailyGoal={profile.dailyGoal}
+              focusWords={dailyFocusSprint ? sprintWords : undefined}
+              focusLabel={
+                dailyFocusSprint
+                  ? `Ôn thi 3 ngày · Buổi ${IDV_ACTIVE_SPRINT.sessionNumber}: ${IDV_ACTIVE_SPRINT.title} (${sprintWords.length} từ)`
+                  : undefined
+              }
+              onWordUpdated={handleUpdateWord}
+              onFinishDailySession={recordSessionAndStreak}
+              onClose={() => {
+                setInDailyLoop(false);
+                setDailyFocusSprint(false);
+                setActiveTab('today');
+              }}
+            />
+          </Suspense>
         ) : (
           <>
             {activeTab === 'today' && (
@@ -539,76 +563,88 @@ export default function App() {
             )}
 
             {activeTab === 'vocab' && (
-              <VocabBankView
-                words={words}
-                initialStatusFilter={vocabInitialFilter}
-                onSaveWord={handleSaveWord}
-                onDeleteWord={handleDeleteWord}
-                onSyncIdvWords={() => handleSyncIdvWords(false)}
-              />
+              <Suspense fallback={<TabLoadingFallback />}>
+                <VocabBankView
+                  words={words}
+                  initialStatusFilter={vocabInitialFilter}
+                  onSaveWord={handleSaveWord}
+                  onDeleteWord={handleDeleteWord}
+                  onSyncIdvWords={() => handleSyncIdvWords(false)}
+                />
+              </Suspense>
             )}
 
             {activeTab === 'reflex' && (
-              <ReflexDrillView
-                words={words}
-                onWordUpdated={handleUpdateWord}
-                onCompleteSession={async (res) => {
-                  await recordSessionAndStreak({
-                    id: `reflex-${Date.now()}`,
-                    type: 'reflex',
-                    completedAt: Date.now(),
-                    score: res.score,
-                    avgResponseTimeMs: res.avgResponseTimeMs,
-                    wordsPracticed: res.wordIds,
-                    missionsCompleted: res.missionsCompletedIds || [],
-                    ...(res.feedbackSummary ? { feedbackSummary: res.feedbackSummary } : {}),
-                  });
-                }}
-              />
+              <Suspense fallback={<TabLoadingFallback />}>
+                <ReflexDrillView
+                  words={words}
+                  onWordUpdated={handleUpdateWord}
+                  onCompleteSession={async (res) => {
+                    await recordSessionAndStreak({
+                      id: `reflex-${Date.now()}`,
+                      type: 'reflex',
+                      completedAt: Date.now(),
+                      score: res.score,
+                      avgResponseTimeMs: res.avgResponseTimeMs,
+                      wordsPracticed: res.wordIds,
+                      missionsCompleted: res.missionsCompletedIds || [],
+                      ...(res.feedbackSummary ? { feedbackSummary: res.feedbackSummary } : {}),
+                    });
+                  }}
+                />
+              </Suspense>
             )}
 
             {activeTab === 'roleplay' && (
-              <RoleplayView
-                words={words}
-                onWordUpdated={handleUpdateWord}
-                onAddSuggestedWord={handleAddSuggestedWord}
-                onCompleteSession={async (res) => {
-                  await recordSessionAndStreak({
-                    id: `roleplay-${Date.now()}`,
-                    type: 'roleplay',
-                    completedAt: Date.now(),
-                    score: res.score,
-                    wordsPracticed: res.wordIds,
-                    missionsCompleted: res.missionsCompletedIds,
-                    feedbackSummary: res.feedbackSummary,
-                  });
-                }}
-              />
+              <Suspense fallback={<TabLoadingFallback />}>
+                <RoleplayView
+                  words={words}
+                  onWordUpdated={handleUpdateWord}
+                  onAddSuggestedWord={handleAddSuggestedWord}
+                  onCompleteSession={async (res) => {
+                    await recordSessionAndStreak({
+                      id: `roleplay-${Date.now()}`,
+                      type: 'roleplay',
+                      completedAt: Date.now(),
+                      score: res.score,
+                      wordsPracticed: res.wordIds,
+                      missionsCompleted: res.missionsCompletedIds,
+                      feedbackSummary: res.feedbackSummary,
+                    });
+                  }}
+                />
+              </Suspense>
             )}
 
             {activeTab === 'stats' && (
-              <StatsView
-                profile={profile}
-                words={words}
-                sessions={sessions}
-                onNavigate={setActiveTab}
-              />
+              <Suspense fallback={<TabLoadingFallback />}>
+                <StatsView
+                  profile={profile}
+                  words={words}
+                  sessions={sessions}
+                  onNavigate={setActiveTab}
+                />
+              </Suspense>
             )}
           </>
         )}
       </Layout>
 
-      <StudyReminderModal
-        isOpen={reminderModalOpen}
-        onClose={() => setReminderModalOpen(false)}
-        words={words}
-        sprintWords={sprintWords}
-        onStartFocusedReview={() => {
-          setDailyFocusSprint(true);
-          setInDailyLoop(true);
-        }}
-        onNotifyToast={pushToast}
-      />
+      {reminderModalOpen && (
+        <Suspense fallback={null}>
+          <StudyReminderModal
+            isOpen={reminderModalOpen}
+            onClose={() => setReminderModalOpen(false)}
+            words={words}
+            sprintWords={sprintWords}
+            onStartFocusedReview={() => {
+              setDailyFocusSprint(true);
+              setInDailyLoop(true);
+            }}
+            onNotifyToast={pushToast}
+          />
+        </Suspense>
+      )}
     </>
   );
 }

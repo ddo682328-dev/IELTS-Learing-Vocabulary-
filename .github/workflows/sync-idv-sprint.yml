@@ -51,9 +51,7 @@ jobs:
 
       - name: Install dependencies
         if: steps.diff.outputs.changed == 'true'
-        run: |
-          npm install --legacy-peer-deps --no-audit --no-fund
-          npm install --legacy-peer-deps --no-save --no-audit --no-fund react-is
+        run: npm install --no-audit --no-fund
 
       - name: Verify TypeScript
         if: steps.diff.outputs.changed == 'true'
