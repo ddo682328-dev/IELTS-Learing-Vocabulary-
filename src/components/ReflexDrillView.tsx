@@ -117,7 +117,7 @@ function buildSingleQuestion(
 function buildQuestions(pool: VocabWord[], allWords: VocabWord[], count = 5): DrillQuestion[] {
   if (pool.length === 0) return [];
   const kinds: PromptKind[] = ['meaning', 'blank', 'collocation', 'intent'];
-  const effectiveTarget = Math.max(1, count);
+  const effectiveTarget = Math.min(Math.max(1, count), Math.max(pool.length * 3, 1));
 
   const firstPass = [...pool].sort(() => Math.random() - 0.5);
   const pickedWords: VocabWord[] = [];
@@ -127,23 +127,23 @@ function buildQuestions(pool: VocabWord[], allWords: VocabWord[], count = 5): Dr
     pickedWords.push(w);
   }
 
-  // If target count > pool size, top up prioritizing higher leech words (no adjacent duplicate)
+  // If target count > pool size, top up round-robin prioritizing higher leech words (no adjacent duplicate)
   if (pickedWords.length < effectiveTarget) {
     const priorityExtras = [...pool].sort((a, b) => {
       const leechDiff = getLeechCount(b.id) - getLeechCount(a.id);
       if (leechDiff !== 0) return leechDiff;
       return Math.random() - 0.5;
     });
-    let guard = 0;
-    while (pickedWords.length < effectiveTarget && guard < effectiveTarget * 3) {
+    let cursor = 0;
+    while (pickedWords.length < effectiveTarget) {
       const prevId = pickedWords[pickedWords.length - 1]?.id;
-      const candidate =
-        priorityExtras.find((w, idx) => idx === guard % priorityExtras.length && w.id !== prevId) ||
-        priorityExtras[guard % priorityExtras.length];
-      if (candidate) {
-        pickedWords.push(candidate);
+      let chosen = priorityExtras[cursor % priorityExtras.length];
+      if (priorityExtras.length > 1 && chosen.id === prevId) {
+        cursor += 1;
+        chosen = priorityExtras[cursor % priorityExtras.length];
       }
-      guard += 1;
+      pickedWords.push(chosen);
+      cursor += 1;
     }
   }
 

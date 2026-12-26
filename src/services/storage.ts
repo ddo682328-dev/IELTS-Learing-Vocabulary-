@@ -460,22 +460,53 @@ export async function batchImportWords(
     const wordsPath = `users/${uid}/words`;
     assertMatchingAuthUid(uid, wordsPath, OperationType.CREATE);
     const CHUNK_SIZE = 400;
+    let insertedCount = 0;
     try {
       for (let i = 0; i < newWords.length; i += CHUNK_SIZE) {
         const chunk = newWords.slice(i, i + CHUNK_SIZE);
-        const batch = writeBatch(db);
-        for (const word of chunk) {
-          const wordRef = doc(db, 'users', uid, 'words', word.id);
-          batch.set(wordRef, {
-            ...sanitizeWordPayload(word),
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
+        try {
+          const batch = writeBatch(db);
+          for (const word of chunk) {
+            const wordRef = doc(db, 'users', uid, 'words', word.id);
+            batch.set(wordRef, {
+              ...sanitizeWordPayload(word),
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
+          await batch.commit();
+          insertedCount += chunk.length;
+        } catch (batchErr) {
+          // If any doc in the batch already exists, firestore.rules rejects overwriting createdAt.
+          // Fall back to per-document create-if-missing so new words still sync cleanly.
+          let chunkInserted = 0;
+          let lastPerDocErr: unknown = null;
+          for (const word of chunk) {
+            const wordRef = doc(db, 'users', uid, 'words', word.id);
+            try {
+              const existingSnap = await getDoc(wordRef);
+              if (existingSnap.exists()) continue;
+              await setDoc(wordRef, {
+                ...sanitizeWordPayload(word),
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              });
+              chunkInserted += 1;
+            } catch (docErr) {
+              lastPerDocErr = docErr;
+            }
+          }
+          if (chunkInserted === 0 && lastPerDocErr) {
+            throw lastPerDocErr || batchErr;
+          }
+          insertedCount += chunkInserted;
         }
-        await batch.commit();
       }
-      return newWords.length;
+      return insertedCount;
     } catch (error) {
+      if (insertedCount > 0) {
+        return insertedCount;
+      }
       handleFirestoreError(error, OperationType.CREATE, wordsPath);
     }
   } else {

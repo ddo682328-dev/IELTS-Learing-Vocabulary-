@@ -58,6 +58,7 @@ function TabLoadingFallback() {
 
 export default function App() {
   const [loading, setLoading] = useState(true);
+  const [wordsLoaded, setWordsLoaded] = useState(false);
   const [activeTab, setActiveTab] = useState<TabId>('today');
   const [inDailyLoop, setInDailyLoop] = useState(false);
   const [dailyFocusSprint, setDailyFocusSprint] = useState(false);
@@ -141,6 +142,7 @@ export default function App() {
       }
 
       setLoading(true);
+      setWordsLoaded(false);
 
       if (fbUser && isFirebaseConfigured) {
         try {
@@ -179,6 +181,7 @@ export default function App() {
             onWords: (w) => {
               if (cancelled || currentSeq !== authSeq) return;
               setWords(w);
+              setWordsLoaded(true);
               finishLoading();
             },
             onSessions: (s) => {
@@ -221,6 +224,7 @@ export default function App() {
       setWords(local.words);
       setSessions(local.sessions);
       setStorageMode('local');
+      setWordsLoaded(true);
       setLoading(false);
     });
 
@@ -298,9 +302,14 @@ export default function App() {
   );
 
   const sprintWords = useMemo(() => getSprintWordsFromBank(words), [words]);
+  const effectiveSprintWords = useMemo(() => {
+    const byTerm = new Map(words.map((w) => [w.term.trim().toLowerCase(), w]));
+    const seeds = createIdvSprintWords();
+    return seeds.map((seed) => byTerm.get(seed.term.trim().toLowerCase()) || seed);
+  }, [words]);
   const forgettingAnalysis = useMemo(
-    () => analyzeForgettingRisk(words, sprintWords, IDV_ACTIVE_SPRINT.deadlineIso),
-    [words, sprintWords]
+    () => analyzeForgettingRisk(words, effectiveSprintWords, IDV_ACTIVE_SPRINT.deadlineIso),
+    [words, effectiveSprintWords]
   );
 
   // Check scheduled & adaptive forgetting-risk reminders every minute
@@ -368,8 +377,8 @@ export default function App() {
 
   const autoSyncedUidRef = useRef<string | null>(null);
   useEffect(() => {
-    if (loading || !profile) return;
-    const syncKey = `${storageMode}:${profile.uid}`;
+    if (loading || !wordsLoaded || !profile) return;
+    const syncKey = `${storageMode}:${profile.uid}:${IDV_ACTIVE_SPRINT.exerciseId}`;
     if (autoSyncedUidRef.current === syncKey) return;
     autoSyncedUidRef.current = syncKey;
 
@@ -381,9 +390,17 @@ export default function App() {
       (w) => !currentTerms.has(w.term.trim().toLowerCase())
     );
     if (!hasIdvWords || missingSprintWords) {
-      void handleSyncIdvWords(true);
+      void handleSyncIdvWords(!missingSprintWords);
     }
-  }, [loading, profile, storageMode, handleSyncIdvWords]);
+  }, [loading, wordsLoaded, profile, storageMode, handleSyncIdvWords]);
+
+  const handleStartSprintSession = useCallback(async () => {
+    if (sprintWords.length < IDV_ACTIVE_SPRINT.words.length) {
+      await handleSyncIdvWords(false);
+    }
+    setDailyFocusSprint(true);
+    setInDailyLoop(true);
+  }, [sprintWords.length, handleSyncIdvWords]);
 
   const handleUpdateDailyGoal = useCallback(
     async (goal: number) => {
@@ -521,10 +538,10 @@ export default function App() {
             <DailySessionFlow
               words={words}
               dailyGoal={profile.dailyGoal}
-              focusWords={dailyFocusSprint ? sprintWords : undefined}
+              focusWords={dailyFocusSprint ? effectiveSprintWords : undefined}
               focusLabel={
                 dailyFocusSprint
-                  ? `Ôn thi 3 ngày · Buổi ${IDV_ACTIVE_SPRINT.sessionNumber}: ${IDV_ACTIVE_SPRINT.title} (${sprintWords.length} từ)`
+                  ? `Ôn thi 3 ngày · Buổi ${IDV_ACTIVE_SPRINT.sessionNumber}: ${IDV_ACTIVE_SPRINT.title} (${effectiveSprintWords.length} từ)`
                   : undefined
               }
               onWordUpdated={handleUpdateWord}
@@ -549,8 +566,7 @@ export default function App() {
                   setInDailyLoop(true);
                 }}
                 onStartSprintSession={() => {
-                  setDailyFocusSprint(true);
-                  setInDailyLoop(true);
+                  void handleStartSprintSession();
                 }}
                 onOpenSprintBank={() => {
                   setVocabInitialFilter('sprint');
@@ -636,10 +652,9 @@ export default function App() {
             isOpen={reminderModalOpen}
             onClose={() => setReminderModalOpen(false)}
             words={words}
-            sprintWords={sprintWords}
+            sprintWords={effectiveSprintWords}
             onStartFocusedReview={() => {
-              setDailyFocusSprint(true);
-              setInDailyLoop(true);
+              void handleStartSprintSession();
             }}
             onNotifyToast={pushToast}
           />

@@ -193,7 +193,11 @@ export const DailySessionFlow: React.FC<DailySessionFlowProps> = ({
         <ReflexDrillView
           words={hasFocus && focusWords && focusWords.length >= 4 ? focusWords : words}
           targetWords={reviewCards}
-          minQuestions={hasFocus ? Math.max(25, reviewCards.length) : Math.max(5, reviewCards.length)}
+          minQuestions={
+            hasFocus
+              ? Math.min(Math.max(25, reviewCards.length), Math.max(reviewCards.length * 2, 1))
+              : Math.max(5, reviewCards.length)
+          }
           autoReinforceWrong={hasFocus}
           isDailyStage
           onWordUpdated={onWordUpdated}
