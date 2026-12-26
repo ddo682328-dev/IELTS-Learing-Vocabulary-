@@ -11,6 +11,7 @@ import {
   Flame,
   PenLine,
   Keyboard,
+  GitBranch,
 } from 'lucide-react';
 import { ReviewRating, VocabWord } from '../types';
 import {
@@ -26,6 +27,7 @@ import {
 } from '../utils/srs';
 import { speakText } from '../utils/speech';
 import { polishPersonalSentenceWithAI } from '../services/gemini';
+import { WordDeepDivePanel } from './WordDeepDivePanel';
 
 interface SmartReviewStageProps {
   cards: VocabWord[];
@@ -80,13 +82,18 @@ export const SmartReviewStage: React.FC<SmartReviewStageProps> = ({
   const [personalFeedback, setPersonalFeedback] = useState<string | null>(null);
   const [personalError, setPersonalError] = useState<string | null>(null);
   const [savedPersonalExample, setSavedPersonalExample] = useState<string | null>(null);
+  const [deepDiveOpen, setDeepDiveOpen] = useState(false);
   const [cardOverrides, setCardOverrides] = useState<Record<string, string>>({});
+  const [tipOverrides, setTipOverrides] = useState<Record<string, string>>({});
   const [leechVersion, setLeechVersion] = useState(0);
 
   const current = cards[index];
 
   const effectiveExample = current
     ? savedPersonalExample || cardOverrides[current.id] || current.exampleEn
+    : '';
+  const effectiveMemoryTip = current
+    ? tipOverrides[current.id] ?? current.memoryTip
     : '';
 
   const leechCount = useMemo(
@@ -111,6 +118,7 @@ export const SmartReviewStage: React.FC<SmartReviewStageProps> = ({
     setPersonalFeedback(null);
     setPersonalError(null);
     setSavedPersonalExample(null);
+    setDeepDiveOpen(false);
   };
 
   const toggleRecallMode = (nextMode: boolean) => {
@@ -193,6 +201,7 @@ export const SmartReviewStage: React.FC<SmartReviewStageProps> = ({
       const updatedCard: VocabWord = {
         ...current,
         exampleEn: res.naturalSentence,
+        memoryTip: effectiveMemoryTip,
         updatedAt: Date.now(),
       };
       setCardOverrides((prev) => ({ ...prev, [current.id]: res.naturalSentence }));
@@ -215,9 +224,11 @@ export const SmartReviewStage: React.FC<SmartReviewStageProps> = ({
   };
 
   const handleRate = async (rating: ReviewRating) => {
-    const effectiveCard: VocabWord = cardOverrides[current.id]
-      ? { ...current, exampleEn: cardOverrides[current.id] }
-      : current;
+    const effectiveCard: VocabWord = {
+      ...current,
+      exampleEn: cardOverrides[current.id] ?? current.exampleEn,
+      memoryTip: tipOverrides[current.id] ?? current.memoryTip,
+    };
 
     if (rating === 'again') {
       recordWordMiss(current.id);
@@ -427,24 +438,58 @@ export const SmartReviewStage: React.FC<SmartReviewStageProps> = ({
                     </div>
                   </div>
 
-                  {current.memoryTip && (
+                  {effectiveMemoryTip && (
                     <div className="p-3.5 rounded-xl bg-amber-50/80 flex items-start gap-2.5 text-xs sm:text-sm text-amber-900">
                       <Lightbulb className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                      <span>{current.memoryTip}</span>
+                      <span>{effectiveMemoryTip}</span>
                     </div>
                   )}
 
-                  {/* Self-Reference Box */}
-                  {!shouldAutoOpenPersonal ? (
+                  {/* Quick Action Row: Personal Sentence & Deep Dive */}
+                  <div className="flex flex-wrap items-center gap-3 pt-1">
+                    {!shouldAutoOpenPersonal && (
+                      <button
+                        type="button"
+                        onClick={() => setPersonalOpen(true)}
+                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-600 hover:text-indigo-800 transition"
+                      >
+                        <PenLine className="w-3.5 h-3.5" />
+                        Đặt câu thật về chính bạn để nhớ sâu
+                      </button>
+                    )}
                     <button
                       type="button"
-                      onClick={() => setPersonalOpen(true)}
-                      className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-600 hover:text-indigo-800 transition pt-1"
+                      onClick={() => setDeepDiveOpen((prev) => !prev)}
+                      className="inline-flex items-center gap-1.5 text-xs font-semibold text-violet-700 hover:text-violet-900 transition"
                     >
-                      <PenLine className="w-3.5 h-3.5" />
-                      Đặt câu thật về chính bạn để nhớ sâu
+                      <GitBranch className="w-3.5 h-3.5" />
+                      {deepDiveOpen ? 'Ẩn gốc từ & từ dễ nhầm' : 'Đào sâu gốc từ & từ dễ nhầm'}
                     </button>
-                  ) : (
+                  </div>
+
+                  {deepDiveOpen && (
+                    <WordDeepDivePanel
+                      word={{
+                        ...current,
+                        exampleEn: effectiveExample,
+                        memoryTip: effectiveMemoryTip,
+                      }}
+                      compact
+                      onApplyTipToCard={async (tipText) => {
+                        const safeTip = tipText.slice(0, 300);
+                        setTipOverrides((prev) => ({ ...prev, [current.id]: safeTip }));
+                        await onWordReviewed({
+                          ...current,
+                          exampleEn: effectiveExample,
+                          memoryTip: safeTip,
+                          updatedAt: Date.now(),
+                        });
+                      }}
+                    />
+                  )}
+
+                  {/* Self-Reference Box */}
+                  {shouldAutoOpenPersonal && (
                     <form
                       onSubmit={handlePolishPersonalSentence}
                       className="p-4 rounded-xl bg-indigo-50/60 border border-indigo-100 space-y-2.5"

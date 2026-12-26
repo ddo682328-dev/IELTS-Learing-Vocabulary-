@@ -13,14 +13,16 @@ import {
   RefreshCw,
   Flame,
   Target,
+  GitBranch,
 } from 'lucide-react';
 import { VocabWord, WordStatus } from '../types';
 import { getLeechCount, isLeechWord, STATUS_META } from '../utils/srs';
 import { speakText } from '../utils/speech';
-import { autoFillVocabWithAI } from '../services/gemini';
+import { autoFillVocabWithAI, WordFamilyItem } from '../services/gemini';
 import { TOPICS } from '../data/seedWords';
 import { IDV_ACTIVE_SPRINT, isSprintWord } from '../data/idvSprint';
 import { StoryWeaverStage } from './StoryWeaverStage';
+import { WordDeepDivePanel } from './WordDeepDivePanel';
 
 interface VocabBankViewProps {
   words: VocabWord[];
@@ -63,7 +65,13 @@ export const VocabBankView: React.FC<VocabBankViewProps> = ({
   const [isAutoFilling, setIsAutoFilling] = useState(false);
   const [isSyncingIdv, setIsSyncingIdv] = useState(false);
   const [storyModalOpen, setStoryModalOpen] = useState(false);
+  const [deepDiveWord, setDeepDiveWord] = useState<VocabWord | null>(null);
   const [aiError, setAiError] = useState<string | null>(null);
+
+  const existingTermsSet = useMemo(
+    () => new Set(words.map((w) => w.term.trim().toLowerCase())),
+    [words]
+  );
 
   const availableTopics = useMemo(() => {
     const set = new Set<string>(['All', ...TOPICS]);
@@ -351,6 +359,14 @@ export const VocabBankView: React.FC<VocabBankViewProps> = ({
 
                     <div className="flex items-center gap-1 shrink-0">
                       <button
+                        onClick={() => setDeepDiveWord(word)}
+                        title="Đào sâu gốc từ, họ từ & cặp dễ nhầm"
+                        aria-label={`Deep Dive ${word.term}`}
+                        className="p-2 rounded-lg text-violet-600 hover:bg-violet-50 transition"
+                      >
+                        <GitBranch className="w-4 h-4" />
+                      </button>
+                      <button
                         onClick={() => speakText(`${word.collocation}. ${word.exampleEn}`)}
                         title="Listen"
                         aria-label={`Listen to ${word.term}`}
@@ -586,6 +602,92 @@ export const VocabBankView: React.FC<VocabBankViewProps> = ({
               continueLabel="Đóng & Quay lại Kho từ"
               onComplete={() => setStoryModalOpen(false)}
               onSkip={() => setStoryModalOpen(false)}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Word Deep Dive Modal */}
+      {deepDiveWord && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Deep Dive: ${deepDiveWord.term}`}
+        >
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto p-5 sm:p-6 space-y-4 my-auto animate-fade-up">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-xs font-semibold text-violet-600">{deepDiveWord.topic}</p>
+                <div className="flex items-center gap-2 mt-0.5 flex-wrap">
+                  <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900">
+                    {deepDiveWord.term}
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => speakText(`${deepDiveWord.collocation}. ${deepDiveWord.exampleEn}`)}
+                    aria-label={`Nghe ${deepDiveWord.term}`}
+                    className="p-1.5 rounded-lg bg-indigo-50 text-indigo-600 hover:bg-indigo-100 transition"
+                  >
+                    <Volume2 className="w-4 h-4" />
+                  </button>
+                </div>
+                <p className="text-sm font-semibold text-slate-600 mt-0.5">
+                  {deepDiveWord.meaningVi}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeepDiveWord(null)}
+                aria-label="Đóng Deep Dive"
+                className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition shrink-0"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <WordDeepDivePanel
+              word={deepDiveWord}
+              existingTerms={existingTermsSet}
+              onApplyTipToCard={async (tipText) => {
+                const updated: VocabWord = {
+                  ...deepDiveWord,
+                  memoryTip: tipText.slice(0, 300),
+                  updatedAt: Date.now(),
+                };
+                setDeepDiveWord(updated);
+                await onSaveWord(updated, false);
+              }}
+              onQuickAddFamilyWord={async (item: WordFamilyItem, parentWord: VocabWord) => {
+                const now = Date.now();
+                const safeTerm = item.word.trim().slice(0, 100);
+                if (!safeTerm) return;
+                const newWord: VocabWord = {
+                  id: `word-${now}-${Math.random().toString(36).slice(2, 6)}`,
+                  term: safeTerm,
+                  collocation: safeTerm.slice(0, 160),
+                  meaningVi: `(${item.pos}) ${item.meaningVi}`.slice(0, 240),
+                  exampleEn: '',
+                  memoryTip: `Cùng gốc với "${parentWord.term}" (${parentWord.meaningVi})`.slice(0, 300),
+                  topic: (parentWord.topic || 'General').slice(0, 40),
+                  status: 'new',
+                  srs: {
+                    intervalDays: 0,
+                    easeFactor: 2.5,
+                    repetitions: 0,
+                    nextReviewAt: now - 1000,
+                  },
+                  stats: {
+                    reflexAttempts: 0,
+                    reflexCorrect: 0,
+                    avgResponseTimeMs: 0,
+                    usedInRoleplayCount: 0,
+                  },
+                  createdAt: now,
+                  updatedAt: now,
+                };
+                await onSaveWord(newWord, true);
+              }}
             />
           </div>
         </div>

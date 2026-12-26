@@ -729,3 +729,141 @@ Return JSON with:
     })),
   };
 }
+
+export interface WordFamilyItem {
+  word: string;
+  pos: string;
+  meaningVi: string;
+}
+
+export interface ConfusableOrAntonym {
+  word: string;
+  relation: 'antonym' | 'confusable' | 'synonym';
+  differenceVi: string;
+}
+
+export interface WordDeepDive {
+  term: string;
+  rootBreakdown: string;
+  rootMeaningVi: string;
+  wordFamily: WordFamilyItem[];
+  contrasts: ConfusableOrAntonym[];
+  vividImageVi: string;
+  cachedAt: number;
+}
+
+/**
+ * Deep etymology breakdown, word family, antonyms/confusables, and vivid mental picture
+ * for IELTS vocabulary mastery (especially tailored for root-word lessons).
+ */
+export async function generateWordDeepDiveWithAI(params: {
+  term: string;
+  collocation: string;
+  meaningVi: string;
+  topic: string;
+}): Promise<WordDeepDive> {
+  const term = params.term.trim();
+  if (!term) {
+    throw new Error('Thiếu từ vựng cần phân tích.');
+  }
+
+  const ai = getAiClient();
+  const parsed = await withRetry(async () => {
+    const interaction = await ai.interactions.create({
+      model: MODEL_NAME,
+      input: `You are an expert etymology & IELTS vocabulary coach for Vietnamese high-school students.
+Analyze the English word/chunk below so the learner forms a deep, unforgettable memory anchor.
+
+Word: "${term}"
+Collocation: "${params.collocation}"
+Vietnamese meaning: "${params.meaningVi}"
+Topic: "${params.topic}"
+
+Return JSON with:
+- rootBreakdown: break down prefix + Latin/Greek root + suffix with meanings in Vietnamese (max 140 chars). Example: "per- (xuyên suốt) + -enn- (năm, annus) + -ial"
+- rootMeaningVi: explain in Vietnamese how the root connects to the modern meaning (max 220 chars)
+- wordFamily: 3 to 5 related words sharing the same root/family (exclude "${term}" itself), each with:
+  - word: English word (max 60 chars)
+  - pos: short part of speech like "n", "v", "adj", "adv" (max 12 chars)
+  - meaningVi: concise Vietnamese meaning (max 80 chars)
+- contrasts: 2 to 3 antonyms, easily confused words, or nuanced synonyms, each with:
+  - word: English word (max 60 chars)
+  - relation: strictly one of "antonym", "confusable", "synonym"
+  - differenceVi: short Vietnamese explanation distinguishing it from "${term}" (max 140 chars)
+- vividImageVi: ONE memorable, quirky or funny Vietnamese mental picture to lock the meaning in memory forever (max 220 chars)`,
+      store: false,
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: {
+          type: 'object',
+          properties: {
+            rootBreakdown: { type: 'string' },
+            rootMeaningVi: { type: 'string' },
+            wordFamily: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  word: { type: 'string' },
+                  pos: { type: 'string' },
+                  meaningVi: { type: 'string' },
+                },
+                required: ['word', 'pos', 'meaningVi'],
+              },
+            },
+            contrasts: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  word: { type: 'string' },
+                  relation: { type: 'string' },
+                  differenceVi: { type: 'string' },
+                },
+                required: ['word', 'relation', 'differenceVi'],
+              },
+            },
+            vividImageVi: { type: 'string' },
+          },
+          required: ['rootBreakdown', 'rootMeaningVi', 'wordFamily', 'contrasts', 'vividImageVi'],
+        },
+      },
+    });
+    return parseGeminiJsonObject<WordDeepDive>(interaction.output_text);
+  });
+
+  const validRelations = new Set(['antonym', 'confusable', 'synonym']);
+
+  const wordFamily: WordFamilyItem[] = Array.isArray(parsed.wordFamily)
+    ? parsed.wordFamily
+        .filter((f) => f && typeof f.word === 'string' && f.word.trim().length > 0)
+        .slice(0, 5)
+        .map((f) => ({
+          word: f.word.trim().slice(0, 60),
+          pos: String(f.pos || 'word').trim().slice(0, 12),
+          meaningVi: String(f.meaningVi || '').trim().slice(0, 100),
+        }))
+    : [];
+
+  const contrasts: ConfusableOrAntonym[] = Array.isArray(parsed.contrasts)
+    ? parsed.contrasts
+        .filter((c) => c && typeof c.word === 'string' && c.word.trim().length > 0)
+        .slice(0, 4)
+        .map((c) => ({
+          word: c.word.trim().slice(0, 60),
+          relation: (validRelations.has(c.relation) ? c.relation : 'confusable') as ConfusableOrAntonym['relation'],
+          differenceVi: String(c.differenceVi || '').trim().slice(0, 180),
+        }))
+    : [];
+
+  return {
+    term,
+    rootBreakdown: String(parsed.rootBreakdown || term).trim().slice(0, 160),
+    rootMeaningVi: String(parsed.rootMeaningVi || params.meaningVi).trim().slice(0, 260),
+    wordFamily,
+    contrasts,
+    vividImageVi: String(parsed.vividImageVi || '').trim().slice(0, 260),
+    cachedAt: Date.now(),
+  };
+}
