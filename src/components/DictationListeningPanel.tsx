@@ -42,6 +42,7 @@ import {
   SpellDiffToken,
 } from '../utils/spellDiff';
 import { playSoundEffect, speakText } from '../utils/speech';
+import { CambridgeSentenceDictation } from './CambridgeSentenceDictation';
 
 interface DictationListeningPanelProps {
   words: VocabWord[];
@@ -56,7 +57,7 @@ interface DictationListeningPanelProps {
   onBack?: () => void;
 }
 
-type SubMode = 'part1' | 'vocab';
+type SubMode = 'cambridge' | 'part1' | 'vocab';
 type VocabDeck = 'sprint' | 'leech' | 'random';
 
 const PART1_SCORES_KEY = 'echovocab_part1_scores_v1';
@@ -144,7 +145,8 @@ export const DictationListeningPanel: React.FC<DictationListeningPanelProps> = (
   onCompleteSession,
   onBack,
 }) => {
-  const [subMode, setSubMode] = useState<SubMode>('part1');
+  const [subMode, setSubMode] = useState<SubMode>('cambridge');
+  const [camPauseSignal, setCamPauseSignal] = useState(0);
 
   // ---------- Part 1 Real Audio Tests State ----------
   const [selectedTestIdx, setSelectedTestIdx] = useState(0);
@@ -184,6 +186,9 @@ export const DictationListeningPanel: React.FC<DictationListeningPanelProps> = (
     if (subMode !== 'part1' && audioRef.current) {
       audioRef.current.pause();
       setIsPlaying(false);
+    }
+    if (subMode !== 'cambridge') {
+      setCamPauseSignal((n) => n + 1);
     }
   }, [subMode]);
 
@@ -523,14 +528,25 @@ export const DictationListeningPanel: React.FC<DictationListeningPanelProps> = (
             Phòng Luyện Nghe Điền Từ (Dictation)
           </p>
           <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 mt-0.5">
-            {subMode === 'part1'
-              ? `Đề thi IELTS Listening Part 1 (${IELTS_LISTENING_PART1_TESTS.length} đề thật)`
-              : 'Nghe & gõ chính tả từ vựng IDV'}
+            {subMode === 'cambridge'
+              ? 'Cambridge 16–21 (Part 1 & Part 2 Map)'
+              : subMode === 'part1'
+                ? `Đề thi IELTS Listening Part 1 (${IELTS_LISTENING_PART1_TESTS.length} đề thật)`
+                : 'Nghe & gõ chính tả từ vựng IDV'}
           </h2>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex p-1 rounded-xl bg-slate-100 text-xs font-semibold">
+          <div className="inline-flex flex-wrap p-1 rounded-xl bg-slate-100 text-xs font-semibold gap-0.5">
+            <button
+              type="button"
+              onClick={() => setSubMode('cambridge')}
+              className={`px-3 py-1.5 rounded-lg transition whitespace-nowrap ${
+                subMode === 'cambridge' ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-600'
+              }`}
+            >
+              Cambridge 16–21 (Part 1 &amp; Map)
+            </button>
             <button
               type="button"
               onClick={() => setSubMode('part1')}
@@ -538,7 +554,7 @@ export const DictationListeningPanel: React.FC<DictationListeningPanelProps> = (
                 subMode === 'part1' ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-600'
               }`}
             >
-              Đề IELTS Part 1 (MP3)
+              Đề Form Part 1 (9 đề)
             </button>
             <button
               type="button"
@@ -561,6 +577,16 @@ export const DictationListeningPanel: React.FC<DictationListeningPanelProps> = (
           )}
         </div>
       </div>
+
+      {/* ================= SUBMODE 0: CAMBRIDGE 16-21 SENTENCE DICTATION ================= */}
+      {subMode === 'cambridge' && (
+        <CambridgeSentenceDictation
+          words={words}
+          onAddSuggestedWord={onAddSuggestedWord}
+          onCompleteSession={onCompleteSession}
+          pauseSignal={camPauseSignal}
+        />
+      )}
 
       {/* ================= SUBMODE 1: 9 REAL IELTS PART 1 TESTS ================= */}
       {subMode === 'part1' && (
