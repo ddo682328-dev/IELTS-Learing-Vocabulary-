@@ -29,6 +29,10 @@ export interface ListeningAnswerSpec {
   displayAnswer: string;
   isMultiSelect?: boolean;
   saveableTerm?: string;
+  explanation?: string;
+  commonTrap?: string;
+  audioStart?: number;
+  audioEnd?: number;
 }
 
 export interface ListeningPart1Test {
@@ -42,6 +46,9 @@ export interface ListeningPart1Test {
   questionCount: number;
   sections: ListeningPart1Section[];
   answers: ListeningAnswerSpec[];
+  book?: number;
+  camTest?: number;
+  sourceLabel?: string;
 }
 
 export const IELTS_LISTENING_PART1_TESTS: ListeningPart1Test[] = [

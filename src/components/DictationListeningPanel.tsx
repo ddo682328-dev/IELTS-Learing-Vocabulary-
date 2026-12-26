@@ -17,6 +17,9 @@ import {
   EyeOff,
   Sparkles,
   BookOpen,
+  AlertTriangle,
+  Loader2,
+  Map as MapIcon,
 } from 'lucide-react';
 import { VocabWord } from '../types';
 import {
@@ -44,6 +47,10 @@ import {
 import { playSoundEffect, speakText } from '../utils/speech';
 import { CambridgeSentenceDictation } from './CambridgeSentenceDictation';
 
+const CambridgeMapLabellingPanel = React.lazy(() =>
+  import('./CambridgeMapLabellingPanel').then((m) => ({ default: m.CambridgeMapLabellingPanel }))
+);
+
 interface DictationListeningPanelProps {
   words: VocabWord[];
   onWordUpdated: (word: VocabWord) => Promise<void>;
@@ -57,8 +64,11 @@ interface DictationListeningPanelProps {
   onBack?: () => void;
 }
 
-type SubMode = 'cambridge' | 'part1' | 'vocab';
+type SubMode = 'part1' | 'map' | 'cambridge' | 'vocab';
+type Part1Pack = 'cambridge' | 'ieltsup';
 type VocabDeck = 'sprint' | 'leech' | 'random';
+
+const PART1_BOOKS = [21, 20, 19, 18, 17, 16] as const;
 
 const PART1_SCORES_KEY = 'echovocab_part1_scores_v1';
 const PLAYBACK_RATES = [0.75, 1.0, 1.25] as const;
@@ -145,10 +155,15 @@ export const DictationListeningPanel: React.FC<DictationListeningPanelProps> = (
   onCompleteSession,
   onBack,
 }) => {
-  const [subMode, setSubMode] = useState<SubMode>('cambridge');
+  const [subMode, setSubMode] = useState<SubMode>('part1');
   const [camPauseSignal, setCamPauseSignal] = useState(0);
+  const [mapPauseSignal, setMapPauseSignal] = useState(0);
 
   // ---------- Part 1 Real Audio Tests State ----------
+  const [part1Pack, setPart1Pack] = useState<Part1Pack>('cambridge');
+  const [part1BookFilter, setPart1BookFilter] = useState<number | 'all'>('all');
+  const [camPart1Tests, setCamPart1Tests] = useState<ListeningPart1Test[] | null>(null);
+  const [camPart1Error, setCamPart1Error] = useState<string | null>(null);
   const [selectedTestIdx, setSelectedTestIdx] = useState(0);
   const [bestScores, setBestScores] = useState<Record<string, number>>(() => readBestScores());
   const [part1Inputs, setPart1Inputs] = useState<Record<number, string>>({});
@@ -162,37 +177,77 @@ export const DictationListeningPanel: React.FC<DictationListeningPanelProps> = (
   const [duration, setDuration] = useState(0);
   const [playbackRate, setPlaybackRate] = useState<number>(1.0);
   const [audioError, setAudioError] = useState(false);
+  const [playingEvidenceQNum, setPlayingEvidenceQNum] = useState<number | null>(null);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const evidenceTimerRef = useRef<number | null>(null);
   const inputRefs = useRef<Record<number, HTMLInputElement | null>>({});
 
-  const activeTest: ListeningPart1Test =
-    IELTS_LISTENING_PART1_TESTS[selectedTestIdx] || IELTS_LISTENING_PART1_TESTS[0];
+  // Lazy-load 24 Cambridge 16-21 Part 1 exam sheets
+  useEffect(() => {
+    let active = true;
+    import('../data/cambridgePart1ExamData')
+      .then((mod) => {
+        if (active) setCamPart1Tests(mod.CAMBRIDGE_PART1_EXAM_TESTS);
+      })
+      .catch(() => {
+        if (active) {
+          setCamPart1Error('Không tải được bộ đề Cambridge 16–21 Part 1. Bạn có thể chuyển sang IELTS-Up.');
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const visiblePart1Tests: ListeningPart1Test[] = useMemo(() => {
+    if (part1Pack === 'ieltsup') return IELTS_LISTENING_PART1_TESTS;
+    if (!camPart1Tests) return [];
+    if (part1BookFilter === 'all') return camPart1Tests;
+    return camPart1Tests.filter((t) => t.book === part1BookFilter);
+  }, [part1Pack, camPart1Tests, part1BookFilter]);
+
+  const safeTestIdx = Math.min(selectedTestIdx, Math.max(0, visiblePart1Tests.length - 1));
+  const activeTest: ListeningPart1Test | null = visiblePart1Tests[safeTestIdx] || null;
+
+  const clearEvidenceTimer = useCallback(() => {
+    if (evidenceTimerRef.current !== null) {
+      window.clearInterval(evidenceTimerRef.current);
+      evidenceTimerRef.current = null;
+    }
+    setPlayingEvidenceQNum(null);
+  }, []);
 
   const existingTerms = useMemo(
     () => new Set(words.map((w) => w.term.trim().toLowerCase())),
     [words]
   );
 
-  // Stop audio on unmount or switching to vocab mode
+  // Stop audio on unmount or switching tabs
   useEffect(() => {
     const el = audioRef.current;
     return () => {
+      clearEvidenceTimer();
       el?.pause();
     };
-  }, []);
+  }, [clearEvidenceTimer]);
 
   useEffect(() => {
     if (subMode !== 'part1' && audioRef.current) {
+      clearEvidenceTimer();
       audioRef.current.pause();
       setIsPlaying(false);
     }
     if (subMode !== 'cambridge') {
       setCamPauseSignal((n) => n + 1);
     }
-  }, [subMode]);
+    if (subMode !== 'map') {
+      setMapPauseSignal((n) => n + 1);
+    }
+  }, [subMode, clearEvidenceTimer]);
 
   const resetTestState = useCallback(() => {
+    clearEvidenceTimer();
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current.currentTime = 0;
@@ -204,10 +259,10 @@ export const DictationListeningPanel: React.FC<DictationListeningPanelProps> = (
     setPart1Inputs({});
     setMultiSelections({});
     setSubmitted(false);
-  }, []);
+  }, [clearEvidenceTimer]);
 
   const handleSelectTest = (idx: number) => {
-    if (idx === selectedTestIdx) return;
+    if (idx === safeTestIdx) return;
     resetTestState();
     setSelectedTestIdx(idx);
   };
@@ -215,6 +270,7 @@ export const DictationListeningPanel: React.FC<DictationListeningPanelProps> = (
   const togglePlay = async () => {
     const el = audioRef.current;
     if (!el) return;
+    clearEvidenceTimer();
     if (el.paused) {
       try {
         el.playbackRate = playbackRate;
@@ -231,9 +287,41 @@ export const DictationListeningPanel: React.FC<DictationListeningPanelProps> = (
   const seekBy = (deltaSec: number) => {
     const el = audioRef.current;
     if (!el) return;
+    clearEvidenceTimer();
     const next = Math.max(0, Math.min(el.duration || 9999, el.currentTime + deltaSec));
     el.currentTime = next;
     setCurrentTime(next);
+  };
+
+  const playPart1Evidence = async (qNum: number, startSec: number, endSec: number) => {
+    const el = audioRef.current;
+    if (!el) return;
+    clearEvidenceTimer();
+    try {
+      el.playbackRate = playbackRate;
+      const startAt = Math.max(0, startSec - 0.15);
+      el.currentTime = startAt;
+      setCurrentTime(startAt);
+      setPlayingEvidenceQNum(qNum);
+      await el.play();
+      setAudioError(false);
+
+      const stopAt = endSec + 0.25;
+      evidenceTimerRef.current = window.setInterval(() => {
+        const curEl = audioRef.current;
+        if (!curEl || curEl.paused) {
+          clearEvidenceTimer();
+          return;
+        }
+        if (curEl.currentTime >= stopAt) {
+          curEl.pause();
+          clearEvidenceTimer();
+        }
+      }, 60);
+    } catch {
+      clearEvidenceTimer();
+      setAudioError(true);
+    }
   };
 
   const applyRate = (rate: number) => {
@@ -245,7 +333,7 @@ export const DictationListeningPanel: React.FC<DictationListeningPanelProps> = (
 
   const answerByQNum = useMemo(() => {
     const map = new Map<number, ListeningAnswerSpec>();
-    activeTest.answers.forEach((a) => map.set(a.qNum, a));
+    activeTest?.answers.forEach((a) => map.set(a.qNum, a));
     return map;
   }, [activeTest]);
 
@@ -267,7 +355,7 @@ export const DictationListeningPanel: React.FC<DictationListeningPanelProps> = (
   );
 
   const part1Result = useMemo(() => {
-    if (!submitted) return null;
+    if (!submitted || !activeTest) return null;
     const items = activeTest.answers.map((a) => ({
       spec: a,
       ...checkSingleQ(a.qNum),
@@ -281,7 +369,8 @@ export const DictationListeningPanel: React.FC<DictationListeningPanelProps> = (
   }, [submitted, activeTest, checkSingleQ]);
 
   const handleSubmitPart1 = () => {
-    if (submitted) return;
+    if (submitted || !activeTest) return;
+    clearEvidenceTimer();
     const items = activeTest.answers.map((a) => checkSingleQ(a.qNum));
     const correctCount = items.filter((i) => i.correct).length;
     const total = Math.max(1, activeTest.answers.length);
@@ -301,20 +390,21 @@ export const DictationListeningPanel: React.FC<DictationListeningPanelProps> = (
     }
   };
 
-  const handleSaveListeningTerm = async (term: string) => {
-    if (!onAddSuggestedWord || savingTerm) return;
+  const handleSaveListeningTerm = async (term: string, exampleSentence?: string) => {
+    if (!onAddSuggestedWord || savingTerm || !activeTest) return;
     const safeTerm = term.trim().slice(0, 100);
     if (!safeTerm) return;
     setSavingTerm(safeTerm);
     try {
       const now = Date.now();
+      const labelPrefix = activeTest.sourceLabel || `Đề ${activeTest.testNumber}`;
       const newWord: VocabWord = {
         id: `listen-${now}-${Math.random().toString(36).slice(2, 6)}`,
         term: safeTerm,
         collocation: safeTerm.slice(0, 160),
         meaningVi: `Từ IELTS Listening Part 1 (${activeTest.title})`.slice(0, 240),
-        exampleEn: '',
-        memoryTip: `Gặp trong Đề ${activeTest.testNumber} - ${activeTest.title}`.slice(0, 300),
+        exampleEn: (exampleSentence || '').slice(0, 320),
+        memoryTip: `Gặp trong ${labelPrefix} - ${activeTest.title}`.slice(0, 300),
         topic: activeTest.topicTag || 'General',
         status: 'new',
         srs: {
@@ -528,11 +618,13 @@ export const DictationListeningPanel: React.FC<DictationListeningPanelProps> = (
             Phòng Luyện Nghe Điền Từ (Dictation)
           </p>
           <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 mt-0.5">
-            {subMode === 'cambridge'
-              ? 'Cambridge 16–21 (Part 1 & Part 2 Map)'
-              : subMode === 'part1'
-                ? `Đề thi IELTS Listening Part 1 (${IELTS_LISTENING_PART1_TESTS.length} đề thật)`
-                : 'Nghe & gõ chính tả từ vựng IDV'}
+            {subMode === 'part1'
+              ? `Phiếu đề IELTS Listening Part 1 (${IELTS_LISTENING_PART1_TESTS.length + 24} đề)`
+              : subMode === 'map'
+                ? 'Nhìn Bản Đồ điền đáp án (Cambridge 16–21 Map)'
+                : subMode === 'cambridge'
+                  ? 'Chép từng câu Cambridge 16–21 (Part 1 & Map)'
+                  : 'Nghe & gõ chính tả từ vựng IDV'}
           </h2>
         </div>
 
@@ -540,21 +632,31 @@ export const DictationListeningPanel: React.FC<DictationListeningPanelProps> = (
           <div className="inline-flex flex-wrap p-1 rounded-xl bg-slate-100 text-xs font-semibold gap-0.5">
             <button
               type="button"
-              onClick={() => setSubMode('cambridge')}
-              className={`px-3 py-1.5 rounded-lg transition whitespace-nowrap ${
-                subMode === 'cambridge' ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-600'
-              }`}
-            >
-              Cambridge 16–21 (Part 1 &amp; Map)
-            </button>
-            <button
-              type="button"
               onClick={() => setSubMode('part1')}
               className={`px-3 py-1.5 rounded-lg transition whitespace-nowrap ${
                 subMode === 'part1' ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-600'
               }`}
             >
-              Đề Form Part 1 (9 đề)
+              Phiếu đề Part 1 (33)
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubMode('map')}
+              className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg transition whitespace-nowrap ${
+                subMode === 'map' ? 'bg-white text-amber-700 shadow-sm' : 'text-slate-600'
+              }`}
+            >
+              <MapIcon className="w-3.5 h-3.5" />
+              Nhìn Map Part 2 (6)
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubMode('cambridge')}
+              className={`px-3 py-1.5 rounded-lg transition whitespace-nowrap ${
+                subMode === 'cambridge' ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-600'
+              }`}
+            >
+              Chép từng câu (31)
             </button>
             <button
               type="button"
@@ -578,6 +680,25 @@ export const DictationListeningPanel: React.FC<DictationListeningPanelProps> = (
         </div>
       </div>
 
+      {/* ================= SUBMODE MAP: 6 VISUAL MAP LABELLING TESTS ================= */}
+      {subMode === 'map' && (
+        <React.Suspense
+          fallback={
+            <div className="surface-card border border-slate-200/70 p-10 flex flex-col items-center justify-center gap-2 text-slate-500">
+              <Loader2 className="w-6 h-6 animate-spin text-amber-600" />
+              <span className="text-xs font-semibold">Đang tải bộ đề bản đồ Cambridge 16–21...</span>
+            </div>
+          }
+        >
+          <CambridgeMapLabellingPanel
+            words={words}
+            onAddSuggestedWord={onAddSuggestedWord}
+            onCompleteSession={onCompleteSession}
+            pauseSignal={mapPauseSignal}
+          />
+        </React.Suspense>
+      )}
+
       {/* ================= SUBMODE 0: CAMBRIDGE 16-21 SENTENCE DICTATION ================= */}
       {subMode === 'cambridge' && (
         <CambridgeSentenceDictation
@@ -588,86 +709,182 @@ export const DictationListeningPanel: React.FC<DictationListeningPanelProps> = (
         />
       )}
 
-      {/* ================= SUBMODE 1: 9 REAL IELTS PART 1 TESTS ================= */}
+      {/* ================= SUBMODE 1: 33 REAL IELTS PART 1 TESTS ================= */}
       {subMode === 'part1' && (
         <div className="space-y-4">
-          {/* Test Picker Chips */}
-          <div className="flex gap-2 overflow-x-auto pb-1">
-            {IELTS_LISTENING_PART1_TESTS.map((t, idx) => {
-              const active = idx === selectedTestIdx;
-              const best = bestScores[t.id];
-              return (
+          {/* Source Pack Filter + Book Chips */}
+          <div className="surface-card border border-slate-200/70 p-3 sm:p-4 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="inline-flex flex-wrap p-1 rounded-xl bg-slate-100 text-xs font-bold gap-0.5">
                 <button
-                  key={t.id}
                   type="button"
-                  onClick={() => handleSelectTest(idx)}
-                  className={`shrink-0 px-3 py-2 rounded-xl border text-left transition ${
-                    active
-                      ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
-                      : 'bg-white text-slate-700 border-slate-200 hover:border-indigo-300'
+                  onClick={() => {
+                    resetTestState();
+                    setPart1Pack('cambridge');
+                    setSelectedTestIdx(0);
+                  }}
+                  className={`px-3 py-1.5 rounded-lg transition whitespace-nowrap ${
+                    part1Pack === 'cambridge'
+                      ? 'bg-white text-indigo-700 shadow-sm'
+                      : 'text-slate-600'
                   }`}
                 >
-                  <div className="flex items-center gap-1.5 text-xs font-bold whitespace-nowrap">
-                    <span>Đề {t.testNumber}</span>
-                    {typeof best === 'number' && (
-                      <span
-                        className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono ${
-                          active
-                            ? 'bg-white/20 text-white'
-                            : 'bg-emerald-100 text-emerald-800'
-                        }`}
-                      >
-                        {best}/{t.questionCount}
-                      </span>
-                    )}
-                  </div>
-                  <div
-                    className={`text-[10px] mt-0.5 max-w-[140px] truncate ${
-                      active ? 'text-indigo-100' : 'text-slate-500'
+                  Cambridge 16–21 (24 đề thi thật)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetTestState();
+                    setPart1Pack('ieltsup');
+                    setSelectedTestIdx(0);
+                  }}
+                  className={`px-3 py-1.5 rounded-lg transition whitespace-nowrap ${
+                    part1Pack === 'ieltsup'
+                      ? 'bg-white text-indigo-700 shadow-sm'
+                      : 'text-slate-600'
+                  }`}
+                >
+                  IELTS-Up bổ trợ (9 đề)
+                </button>
+              </div>
+              {part1Pack === 'cambridge' && (
+                <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      resetTestState();
+                      setPart1BookFilter('all');
+                      setSelectedTestIdx(0);
+                    }}
+                    className={`shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${
+                      part1BookFilter === 'all'
+                        ? 'bg-slate-900 text-white'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                     }`}
                   >
-                    {t.title}
-                  </div>
-                </button>
-              );
-            })}
+                    Tất cả
+                  </button>
+                  {PART1_BOOKS.map((book) => (
+                    <button
+                      key={book}
+                      type="button"
+                      onClick={() => {
+                        resetTestState();
+                        setPart1BookFilter(book);
+                        setSelectedTestIdx(0);
+                      }}
+                      className={`shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${
+                        part1BookFilter === book
+                          ? 'bg-slate-900 text-white'
+                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                      }`}
+                    >
+                      Cam {book}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {part1Pack === 'cambridge' && camPart1Error ? (
+              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
+                {camPart1Error}
+              </div>
+            ) : part1Pack === 'cambridge' && !camPart1Tests ? (
+              <div className="py-6 flex items-center justify-center gap-2 text-xs text-slate-500 font-semibold">
+                <Loader2 className="w-4 h-4 animate-spin text-indigo-600" />
+                Đang tải 24 phiếu đề Cambridge 16–21 Part 1...
+              </div>
+            ) : (
+              /* Test Picker Chips */
+              <div className="flex gap-2 overflow-x-auto pb-1">
+                {visiblePart1Tests.map((t, idx) => {
+                  const active = idx === safeTestIdx;
+                  const best = bestScores[t.id];
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => handleSelectTest(idx)}
+                      className={`shrink-0 px-3 py-2 rounded-xl border text-left transition ${
+                        active
+                          ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
+                          : 'bg-white text-slate-700 border-slate-200 hover:border-indigo-300'
+                      }`}
+                    >
+                      <div className="flex items-center gap-1.5 text-xs font-bold whitespace-nowrap">
+                        <span>{t.sourceLabel || `Đề ${t.testNumber}`}</span>
+                        {typeof best === 'number' && (
+                          <span
+                            className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono ${
+                              active
+                                ? 'bg-white/20 text-white'
+                                : 'bg-emerald-100 text-emerald-800'
+                            }`}
+                          >
+                            {best}/{t.questionCount}
+                          </span>
+                        )}
+                      </div>
+                      <div
+                        className={`text-[10px] mt-0.5 max-w-[155px] truncate ${
+                          active ? 'text-indigo-100' : 'text-slate-500'
+                        }`}
+                      >
+                        {t.title}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
-          {/* Real Audio Player */}
-          <div className="surface-card border border-indigo-200/80 bg-gradient-to-br from-indigo-50/60 via-white to-sky-50/40 p-4 sm:p-5 space-y-3">
-            <audio
-              ref={audioRef}
-              src={activeTest.audioUrl}
-              preload="metadata"
-              onPlay={() => setIsPlaying(true)}
-              onPause={() => setIsPlaying(false)}
-              onEnded={() => setIsPlaying(false)}
-              onLoadedMetadata={(e) => {
-                const el = e.currentTarget;
-                setDuration(el.duration || 0);
-                el.playbackRate = playbackRate;
-              }}
-              onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
-              onError={() => setAudioError(true)}
-            />
+          {activeTest && (
+            <>
+              {/* Real Audio Player */}
+              <div className="surface-card border border-indigo-200/80 bg-gradient-to-br from-indigo-50/60 via-white to-sky-50/40 p-4 sm:p-5 space-y-3">
+                <audio
+                  ref={audioRef}
+                  src={activeTest.audioUrl}
+                  preload="metadata"
+                  onPlay={() => setIsPlaying(true)}
+                  onPause={() => setIsPlaying(false)}
+                  onEnded={() => {
+                    clearEvidenceTimer();
+                    setIsPlaying(false);
+                  }}
+                  onLoadedMetadata={(e) => {
+                    const el = e.currentTarget;
+                    setDuration(el.duration || 0);
+                    el.playbackRate = playbackRate;
+                  }}
+                  onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+                  onError={() => {
+                    clearEvidenceTimer();
+                    setAudioError(true);
+                  }}
+                />
 
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="font-extrabold text-slate-900 text-sm sm:text-base">
-                  Đề {activeTest.testNumber}: {activeTest.title}
-                </h3>
-                <p className="text-xs text-slate-600">{activeTest.titleVi}</p>
-              </div>
-              <a
-                href={activeTest.sourceUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-600 hover:underline"
-              >
-                Nguồn: ielts-up.com
-                <ExternalLink className="w-3 h-3" />
-              </a>
-            </div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="font-extrabold text-slate-900 text-sm sm:text-base">
+                      {activeTest.sourceLabel || `Đề ${activeTest.testNumber}`}: {activeTest.title}
+                    </h3>
+                    <p className="text-xs text-slate-600">{activeTest.titleVi}</p>
+                  </div>
+                  <a
+                    href={activeTest.sourceUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-600 hover:underline"
+                  >
+                    {activeTest.book
+                      ? 'Nguồn: dailydictation.com / ieltsvault.com'
+                      : 'Nguồn: ielts-up.com'}
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                </div>
 
             {audioError ? (
               <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-2">
@@ -791,7 +1008,9 @@ export const DictationListeningPanel: React.FC<DictationListeningPanelProps> = (
                               {row.cells.map((cell, cIdx) => (
                                 <td
                                   key={cIdx}
-                                  className="border border-slate-200 px-3 py-2.5 align-middle text-slate-800"
+                                  className={`border border-slate-200 px-3 py-2.5 align-top whitespace-pre-line text-slate-800 ${
+                                    cIdx === 0 ? 'font-semibold bg-slate-50/40' : ''
+                                  }`}
                                 >
                                   {renderSegments(cell)}
                                 </td>
@@ -867,10 +1086,21 @@ export const DictationListeningPanel: React.FC<DictationListeningPanelProps> = (
                         );
                       }
 
+                      if (row.isHeader) {
+                        return (
+                          <div
+                            key={rIdx}
+                            className="px-3.5 py-2 bg-slate-50/90 font-extrabold text-xs sm:text-sm text-slate-800"
+                          >
+                            {row.segments && renderSegments(row.segments)}
+                          </div>
+                        );
+                      }
+
                       return (
                         <div
                           key={rIdx}
-                          className={`px-3.5 py-2.5 grid gap-2 text-xs sm:text-sm ${
+                          className={`px-3.5 py-2.5 grid gap-2 text-xs sm:text-sm whitespace-pre-line ${
                             row.label ? 'sm:grid-cols-[200px_1fr] sm:items-center' : ''
                           } ${row.isExample ? 'bg-slate-50/80 italic text-slate-500' : 'bg-white text-slate-800'}`}
                         >
@@ -908,7 +1138,7 @@ export const DictationListeningPanel: React.FC<DictationListeningPanelProps> = (
                   <div className="p-4 rounded-xl bg-slate-900 text-white flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <p className="text-xs text-indigo-200 font-semibold">
-                        Kết quả Đề {activeTest.testNumber} · {activeTest.title}
+                        Kết quả {activeTest.sourceLabel || `Đề ${activeTest.testNumber}`} · {activeTest.title}
                       </p>
                       <div className="text-2xl font-black font-mono tabular-nums mt-0.5">
                         {part1Result.correctCount} / {part1Result.total} câu đúng (
@@ -923,10 +1153,10 @@ export const DictationListeningPanel: React.FC<DictationListeningPanelProps> = (
                       >
                         Làm lại đề này
                       </button>
-                      {selectedTestIdx + 1 < IELTS_LISTENING_PART1_TESTS.length && (
+                      {safeTestIdx + 1 < visiblePart1Tests.length && (
                         <button
                           type="button"
-                          onClick={() => handleSelectTest(selectedTestIdx + 1)}
+                          onClick={() => handleSelectTest(safeTestIdx + 1)}
                           className="inline-flex items-center gap-1 px-4 py-2 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-bold transition"
                         >
                           Đề tiếp theo <ArrowRight className="w-3.5 h-3.5" />
@@ -935,12 +1165,12 @@ export const DictationListeningPanel: React.FC<DictationListeningPanelProps> = (
                     </div>
                   </div>
 
-                  {/* Detailed Spell Diff Breakdown */}
+                  {/* Detailed Spell Diff & Explanation Breakdown */}
                   <div className="space-y-2">
                     <h4 className="text-xs font-extrabold text-slate-700 uppercase tracking-wide">
-                      Soi lỗi chính tả từng câu (Xanh: khớp · Đỏ gạch: thừa/sai · Vàng gạch chân: thiếu)
+                      Soi lỗi chính tả, giải thích &amp; nghe lại đúng câu đáp án
                     </h4>
-                    <div className="grid sm:grid-cols-2 gap-2">
+                    <div className="grid sm:grid-cols-2 gap-2.5">
                       {part1Result.items.map(({ spec, correct, bestTarget, userVal }) => {
                         const saveTerm = spec.saveableTerm;
                         const canSave =
@@ -952,6 +1182,7 @@ export const DictationListeningPanel: React.FC<DictationListeningPanelProps> = (
                           Boolean(saveTerm) &&
                           (existingTerms.has(saveTerm!.toLowerCase()) ||
                             savedTerms.includes(saveTerm!.toLowerCase()));
+                        const quoteMatch = spec.explanation?.match(/'([^']{12,})'/);
 
                         return (
                           <div
@@ -962,7 +1193,7 @@ export const DictationListeningPanel: React.FC<DictationListeningPanelProps> = (
                                 : 'bg-rose-50/60 border-rose-200'
                             }`}
                           >
-                            <div className="flex items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center justify-between gap-1.5">
                               <span className="font-mono font-bold text-slate-800 inline-flex items-center gap-1">
                                 {correct ? (
                                   <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
@@ -971,28 +1202,52 @@ export const DictationListeningPanel: React.FC<DictationListeningPanelProps> = (
                                 )}
                                 Câu {spec.qNum}
                               </span>
-                              {saveTerm && onAddSuggestedWord && (
-                                <button
-                                  type="button"
-                                  disabled={!canSave || savingTerm === saveTerm}
-                                  onClick={() => void handleSaveListeningTerm(saveTerm)}
-                                  className={`inline-flex items-center gap-0.5 px-2 py-0.5 rounded-lg text-[10px] font-bold transition ${
-                                    alreadySaved
-                                      ? 'bg-emerald-100 text-emerald-800'
-                                      : 'bg-white border border-indigo-200 text-indigo-700 hover:bg-indigo-50'
-                                  }`}
-                                >
-                                  {alreadySaved ? (
-                                    <>
-                                      <Check className="w-3 h-3" /> Đã lưu
-                                    </>
-                                  ) : (
-                                    <>
-                                      <Plus className="w-3 h-3" /> Lưu từ
-                                    </>
-                                  )}
-                                </button>
-                              )}
+                              <div className="flex items-center gap-1">
+                                {spec.audioStart !== undefined && spec.audioEnd !== undefined && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void playPart1Evidence(
+                                        spec.qNum,
+                                        spec.audioStart!,
+                                        spec.audioEnd!
+                                      )
+                                    }
+                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-bold border transition ${
+                                      playingEvidenceQNum === spec.qNum
+                                        ? 'bg-indigo-600 text-white border-indigo-600'
+                                        : 'bg-white border-indigo-200 text-indigo-700 hover:bg-indigo-50'
+                                    }`}
+                                  >
+                                    <Volume2 className="w-3 h-3" />
+                                    Nghe ({formatAudioTime(spec.audioStart)})
+                                  </button>
+                                )}
+                                {saveTerm && onAddSuggestedWord && (
+                                  <button
+                                    type="button"
+                                    disabled={!canSave || savingTerm === saveTerm}
+                                    onClick={() =>
+                                      void handleSaveListeningTerm(saveTerm, quoteMatch?.[1])
+                                    }
+                                    className={`inline-flex items-center gap-0.5 px-2 py-0.5 rounded-lg text-[10px] font-bold transition ${
+                                      alreadySaved
+                                        ? 'bg-emerald-100 text-emerald-800'
+                                        : 'bg-white border border-indigo-200 text-indigo-700 hover:bg-indigo-50'
+                                    }`}
+                                  >
+                                    {alreadySaved ? (
+                                      <>
+                                        <Check className="w-3 h-3" /> Đã lưu
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Plus className="w-3 h-3" /> Lưu từ
+                                      </>
+                                    )}
+                                  </button>
+                                )}
+                              </div>
                             </div>
                             <div className="text-slate-700">
                               Đáp án chuẩn:{' '}
@@ -1006,6 +1261,19 @@ export const DictationListeningPanel: React.FC<DictationListeningPanelProps> = (
                                 />
                               </div>
                             )}
+                            {spec.explanation && (
+                              <p className="text-[11px] text-slate-600 leading-relaxed pt-0.5">
+                                {spec.explanation}
+                              </p>
+                            )}
+                            {spec.commonTrap && (
+                              <div className="p-2 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-900 flex items-start gap-1.5">
+                                <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+                                <span>
+                                  <strong>Bẫy đề thi:</strong> {spec.commonTrap}
+                                </span>
+                              </div>
+                            )}
                           </div>
                         );
                       })}
@@ -1015,6 +1283,8 @@ export const DictationListeningPanel: React.FC<DictationListeningPanelProps> = (
               )
             )}
           </div>
+            </>
+          )}
         </div>
       )}
 
