@@ -595,6 +595,7 @@ export default function App() {
                 <ReflexDrillView
                   words={words}
                   onWordUpdated={handleUpdateWord}
+                  onAddSuggestedWord={handleAddSuggestedWord}
                   onCompleteSession={async (res) => {
                     await recordSessionAndStreak({
                       id: `reflex-${Date.now()}`,

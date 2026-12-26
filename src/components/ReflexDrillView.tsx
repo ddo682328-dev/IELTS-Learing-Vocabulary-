@@ -15,6 +15,8 @@ import {
   Award,
   MessageCircle,
   AlertCircle,
+  Headphones,
+  Loader2,
 } from 'lucide-react';
 import { FeedbackSummary, IeltsSpeakingFeedback, RoleplayCorrection, VocabWord } from '../types';
 import {
@@ -31,6 +33,10 @@ import { generateLiveSessionFeedback } from '../services/gemini';
 import { LiveVoicePanel, LiveSessionEndPayload } from './LiveVoicePanel';
 import { MissionWordUsedEvent } from '../lib/geminiLive';
 
+const DictationListeningPanel = React.lazy(() =>
+  import('./DictationListeningPanel').then((m) => ({ default: m.DictationListeningPanel }))
+);
+
 interface ReflexDrillViewProps {
   words: VocabWord[];
   targetWords?: VocabWord[];
@@ -38,6 +44,7 @@ interface ReflexDrillViewProps {
   autoReinforceWrong?: boolean;
   isDailyStage?: boolean;
   onWordUpdated: (word: VocabWord) => Promise<void>;
+  onAddSuggestedWord?: (word: VocabWord) => Promise<void>;
   onCompleteSession?: (result: {
     score: number;
     avgResponseTimeMs: number;
@@ -48,7 +55,7 @@ interface ReflexDrillViewProps {
   }) => void;
 }
 
-type DrillMode = 'live' | 'choice' | 'input';
+type DrillMode = 'live' | 'choice' | 'input' | 'dictation';
 type PromptKind = 'meaning' | 'blank' | 'collocation' | 'intent';
 
 interface DrillQuestion {
@@ -161,6 +168,7 @@ export const ReflexDrillView: React.FC<ReflexDrillViewProps> = ({
   autoReinforceWrong,
   isDailyStage = false,
   onWordUpdated,
+  onAddSuggestedWord,
   onCompleteSession,
 }) => {
   const sourcePool = useMemo(
@@ -282,7 +290,8 @@ export const ReflexDrillView: React.FC<ReflexDrillViewProps> = ({
   );
 
   useEffect(() => {
-    if (!started || finished || feedback || !currentQ || mode === 'live') return;
+    if (!started || finished || feedback || !currentQ || mode === 'live' || mode === 'dictation')
+      return;
 
     startTimeRef.current = Date.now();
     setRemainingMs(currentTimeLimitMs);
@@ -502,7 +511,7 @@ export const ReflexDrillView: React.FC<ReflexDrillViewProps> = ({
             </div>
           </div>
 
-          <div className="grid sm:grid-cols-3 gap-3">
+          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <button
               onClick={() => setMode('live')}
               className={`p-4 rounded-xl text-left transition border ${
@@ -515,6 +524,21 @@ export const ReflexDrillView: React.FC<ReflexDrillViewProps> = ({
               <div className="font-bold text-sm text-slate-900">Live Voice Reflex</div>
               <div className="text-xs text-slate-600 mt-0.5">
                 Real-time Gemini Live audio drill (captions off by default).
+              </div>
+            </button>
+
+            <button
+              onClick={() => setMode('dictation')}
+              className={`p-4 rounded-xl text-left transition border ${
+                mode === 'dictation'
+                  ? 'bg-violet-50/90 border-violet-400'
+                  : 'bg-slate-50 border-slate-200/70 hover:bg-slate-100'
+              }`}
+            >
+              <Headphones className="w-5 h-5 text-violet-600 mb-2" />
+              <div className="font-bold text-sm text-slate-900">Nghe điền từ (Part 1)</div>
+              <div className="text-xs text-slate-600 mt-0.5">
+                9 đề IELTS Part 1 MP3 thật + chính tả từ vựng IDV.
               </div>
             </button>
 
@@ -549,7 +573,7 @@ export const ReflexDrillView: React.FC<ReflexDrillViewProps> = ({
             </button>
           </div>
 
-          {mode !== 'live' && (
+          {mode !== 'live' && mode !== 'dictation' && (
             <div className="space-y-2">
               <div className="text-xs font-bold text-slate-600">Số lượng câu phản xạ</div>
               <div className="flex flex-wrap gap-2">
@@ -584,12 +608,14 @@ export const ReflexDrillView: React.FC<ReflexDrillViewProps> = ({
           )}
 
           <button
-            onClick={() => restartDrill(undefined, questionCountPreset)}
+            onClick={() => (mode === 'dictation' ? setStarted(true) : restartDrill(undefined, questionCountPreset))}
             className="w-full py-3.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm shadow-sm transition"
           >
             {mode === 'live'
               ? 'Launch Live Voice Reflex Session'
-              : `Start ${questionCountPreset >= 25 ? '25+' : questionCountPreset}-Question Reflex Drill`}
+              : mode === 'dictation'
+                ? 'Mở Phòng Luyện Nghe Điền Từ (9 đề IELTS Part 1 + IDV)'
+                : `Start ${questionCountPreset >= 25 ? '25+' : questionCountPreset}-Question Reflex Drill`}
           </button>
         </div>
       </div>
@@ -801,6 +827,27 @@ COACHING & VOICE RULES:
     );
   }
 
+  if (started && mode === 'dictation') {
+    return (
+      <React.Suspense
+        fallback={
+          <div className="surface-card border border-slate-200/70 p-10 flex flex-col items-center justify-center gap-2 text-indigo-600">
+            <Loader2 className="w-6 h-6 animate-spin" />
+            <p className="text-xs font-semibold text-slate-500">Đang tải 9 đề IELTS Listening Part 1...</p>
+          </div>
+        }
+      >
+        <DictationListeningPanel
+          words={words}
+          onWordUpdated={onWordUpdated}
+          onAddSuggestedWord={onAddSuggestedWord}
+          onCompleteSession={onCompleteSession}
+          onBack={() => setStarted(false)}
+        />
+      </React.Suspense>
+    );
+  }
+
   if (!currentQ) return null;
 
   const pct = (remainingMs / currentTimeLimitMs) * 100;
@@ -823,12 +870,20 @@ COACHING & VOICE RULES:
 
         <div className="inline-flex p-1 rounded-xl bg-slate-100 text-xs font-semibold">
           {!isDailyStage && (
-            <button
-              onClick={() => setMode('live')}
-              className="px-3 py-1 rounded-lg transition whitespace-nowrap text-indigo-600 hover:text-indigo-800"
-            >
-              Live Voice
-            </button>
+            <>
+              <button
+                onClick={() => setMode('live')}
+                className="px-3 py-1 rounded-lg transition whitespace-nowrap text-indigo-600 hover:text-indigo-800"
+              >
+                Live Voice
+              </button>
+              <button
+                onClick={() => setMode('dictation')}
+                className="px-3 py-1 rounded-lg transition whitespace-nowrap text-violet-600 hover:text-violet-800"
+              >
+                Nghe Part 1
+              </button>
+            </>
           )}
           <button
             onClick={() => setMode('choice')}
